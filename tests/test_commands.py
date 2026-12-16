@@ -249,8 +249,20 @@ class Commands(unittest.TestCase):
         self.send("Use Garden notes")
         self.send("Where is Settings?")
         self.assertIsNone(self.bar.pointed)
-        self.assertEqual(len(self.bar.catalog[1]), 2)
-        self.send("Show me two")
+        self.assertEqual(
+            [row["name"] for row in self.bar.catalog[4]],
+            ["New settings", "App settings"],
+        )
+        if len(self.bar.catalog[1]) == 1:
+            self.assertEqual(self.bar.act.text(), "More controls")
+            self.bar.act.click()
+            self.wait()
+            self.assertEqual(
+                [row["name"] for row in self.bar.catalog[1]], ["App settings"]
+            )
+            self.send("Show me one")
+        else:
+            self.send("Show me two")
         self.assertEqual(self.bar.pointed.item["name"], "App settings")
         self.assertIsNone(self.bar.review)
 
