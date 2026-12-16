@@ -366,11 +366,11 @@ class Desktop(Capsule):
                 self.choose("show controls")
             else:
                 start = (
-                    catalog[3] + 8
+                    catalog[3] + len(catalog[1])
                     if catalog and t in ("next controls", "more controls")
                     else 0
                 )
-                self.list_controls(start)
+                self.list_controls(start, catalog[4] if start else None)
             return
         number = controls.index(t)
         if number is not None:
@@ -600,11 +600,16 @@ class Desktop(Capsule):
 
         self.launch_job(lookup, present)
 
-    def list_controls(self, start=0):
+    def list_controls(self, start=0, previous=None):
         target = self.selected
         self.launch_job(
             lambda event: access.inspect(target, event),
-            lambda items: self.show_controls(items, start),
+            lambda items: self.show_controls(
+                items
+                if previous is None
+                else [row for row in previous if row in items],
+                start,
+            ),
         )
 
     def show_controls(self, items, start=0, suggested=False, status=""):
@@ -624,16 +629,31 @@ class Desktop(Capsule):
             return
         if start >= len(items):
             start = 0
-        page = items[start : start + 8]
-        self.catalog = self.selected, page, time.monotonic() + 30, start
-        rows = [(item["name"], controls.KINDS[item["kind"]]) for item in page]
-        more = len(items) > 8
-        title = self.selected["title"]
+        short = self.geometry_available().height() < 440
+        capacity = max(1, min(8, (self.geometry_available().height() - 236) // 39))
+        page = items[start : start + capacity]
+        self.catalog = self.selected, page, time.monotonic() + 30, start, items
+        rows = [
+            (
+                item["name"],
+                ("on" if item["checked"] else "off")
+                if item["kind"] == "toggle"
+                else controls.KINDS[item["kind"]],
+            )
+            for item in page
+        ]
+        more = len(items) > capacity
+        title = self.heading.fontMetrics().elidedText(
+            self.selected["title"], Q.Qt.ElideMiddle, 175 if short else 260
+        )
         if status:
             title = "Watching · " + title
-            self.catalog = self.selected, page, self.watching.expires, start
+            self.catalog = self.selected, page, self.watching.expires, start, items
         if more:
-            title = f"{title}   ·   {start + 1}–{start + len(page)} of {len(items)}"
+            counter = (
+                str(start + 1) if len(page) == 1 else f"{start + 1}–{start + len(page)}"
+            )
+            title = f"{title}   ·   {counter} of {len(items)}"
         self.display(
             status
             or (

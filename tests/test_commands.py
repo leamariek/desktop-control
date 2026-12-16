@@ -177,6 +177,31 @@ class Commands(unittest.TestCase):
         self.assertIsNone(self.bar.pointed)
         self.assertIsNone(self.bar.review)
 
+    def test_short_screen_pages_show_each_control_once(self):
+        from PyQt5.QtCore import QRect
+
+        many = [
+            dict(id=i, name=f"Page {i}", kind="tab", position=f"{i * 20},40")
+            for i in range(12)
+        ]
+        with (
+            patch.object(
+                self.bar, "geometry_available", return_value=QRect(0, 0, 400, 300)
+            ),
+            patch.object(access, "inspect", return_value=many),
+        ):
+            self.send("Use Garden notes")
+            displayed = []
+            while len(displayed) < len(many):
+                self.assertLessEqual(self.bar.height(), 300)
+                self.assertLessEqual(self.bar.width(), 400)
+                self.assertTrue(self.bar.act.isVisible())
+                displayed.extend(self.bar.catalog[1])
+                self.bar.act.click()
+                self.wait()
+            self.assertEqual(displayed, many)
+            self.assertEqual(self.bar.catalog[3], 0)
+
     def test_suggestion_only_shows_options(self):
         self.send("Use Garden notes")
         with patch.object(access, "request") as native:

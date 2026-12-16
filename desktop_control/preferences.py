@@ -79,7 +79,7 @@ class PreferencesDialog(W.QDialog):
             QLabel#heading{font-size:19px;font-weight:600}
             QLabel#caption{font-size:13px;color:#50504c}
             QPushButton{background:#eeedea;color:#21211f;border:1px solid transparent;
-                        padding:7px 14px;border-radius:15px;font-size:13px}
+                        min-height:18px;padding:6px 14px;border-radius:14px;font-size:13px}
             QPushButton:hover{background:#e4e3df}
             QPushButton#apply{background:#181817;color:white}
             QPushButton:focus{border-color:#7a7975}
@@ -126,6 +126,10 @@ class PreferencesDialog(W.QDialog):
         apply.clicked.connect(self.accept)
         buttons.addWidget(apply)
         layout.addLayout(buttons, 7, 0, 1, 2)
+        if parent.geometry_available().height() < 410:
+            layout.setContentsMargins(12, 7, 12, 7)
+            layout.setSpacing(5)
+            help_text.setText("Shortcut changes apply on restart.")
         self.setFixedWidth(min(422, parent.geometry_available().width() - 4))
 
     def values(self):

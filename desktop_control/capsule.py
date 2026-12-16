@@ -103,7 +103,7 @@ class Capsule(W.QWidget):
           QFrame#info{background:qlineargradient(x1:0,y1:0,x2:.7,y2:1, stop:0 rgba(255,255,254,249),stop:1 rgba(247,247,244,242));border:1px solid rgba(45,45,41,45);border-radius:20px}
           QLabel{color:#41413f;font-size:14px;background:transparent}
           QLabel#heading{color:#1c1c1a;font-size:16px;font-weight:600}
-          QPushButton{border-radius:15px;background:#eaeae8;color:#212121;font-size:13px;padding:6px 14px;border:1px solid transparent}
+          QPushButton{min-height:18px;border-radius:14px;background:#eaeae8;color:#212121;font-size:13px;padding:6px 14px;border:1px solid transparent}
           QPushButton#act{background:#161615;color:white}
           QPushButton:hover{background:#dededb}
           QPushButton#act:hover{background:#393938}
