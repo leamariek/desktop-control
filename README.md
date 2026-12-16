@@ -1,142 +1,100 @@
 # desktop-control
 
-A small, local command bar for Windows and Linux. Type or dictate a request, choose a window when prompted, and review the target before anything changes.
+A local command bar for Windows and Linux. Choose a window, ask where a control is, and review any change before it runs. Type or use an offline English speech model.
 
-Try **Highlight the Settings tab**, then **Open it**. The bar keeps that target for 30 seconds. Confirm the action to select the tab. Press Esc in the bar to disconnect.
+**[Download 0.2.0.dev8](https://github.com/leamariek/desktop-control/releases/tag/v0.2.0.dev8)** · [Supported workflows and limits](#what-works) · [Roadmap and engineering guidelines](ROADMAP.md)
 
-## Try a correction
+## Install the development preview
 
-Choose a disposable window that exposes an empty Note field and tabs for Settings and Preview. The bar uses accessible names, so substitute the names in your app.
+Use Python 3.11 or newer with a graphical desktop. Download the **three attached assets** from the release into the same folder. Keep the wheel and manifest beside the named ZIP, then extract the named ZIP to get the launchers and installer. GitHub's automatic source archives have different checksums.
 
-1. Ask **Where do I write the note?** The bar finds the field without changing it.
-2. Enter **Put "Tulips" there, then open Settings.** Check the destination and confirm the text. After exact readback, the bar presents the tab for a separate review.
-3. Before confirming, enter **Actually, open Preview instead.** The old review is canceled. Confirm Preview.
+Run the commands from the extracted `desktop-control` folder. Replace the example path with the folder containing the three original downloads.
 
-You can also start with **Type in Note: "Tulips" then open Settings** or **Open the Settings tab and scroll down**. Use quotes around text containing instructions. Ambiguous unquoted sequences ask for clarification.
+| Platform | Install | Launch |
+| --- | --- | --- |
+| Windows | `py -3 tools/stage.py install "C:\Downloads\candidate"` | Open `Start.cmd` |
+| Linux | `python3 tools/stage.py install "$HOME/Downloads/candidate"` | `bash start.sh` |
 
-For a second window, try **In Garden notes, type in Note: "Tulips" then in Presentation, open Preview**. Use exact window titles. After the first edit is verified, choose Continue to inspect the next window. The destination supports only reviewed tab selection or scrolling. No text transfers between windows. Esc cancels the switch.
+The installer creates an isolated environment and verifies it before switching builds. It installs Python dependencies from the package index by default. Use `--wheelhouse <folder>` for a local dependency cache. Add `--voice` for the optional recognizer or use the [Windows WSL option](#voice). Choose these options at first installation of each build.
 
-Stop during the second review to pause. Within two minutes choose the same window, type **Resume**, then review again. The local checkpoint holds only a fingerprint of the target, a direction and an expiration time. Resuming consumes it even if the check fails. It cannot repeat a write. If you interrupt an action in flight, inspect the application before retrying.
+Run `python tools/stage.py status` to see the selected commit, package path and speech setup. Substitute `py -3` or `python3` as appropriate. To return to a previous installation, quit the bar and run `python tools/stage.py rollback`. Existing shortcuts and login settings stay unchanged.
 
-## Get started
+### Platform requirements
 
-Use Python 3.11 or newer with a graphical desktop. Run these commands from the repository root.
+- **Windows** uses UI Automation through Windows PowerShell in a local console session. Global shortcuts depend on availability.
+- **Linux** uses AT-SPI through the session accessibility bus. The system interpreter at `/usr/bin/python3` needs the `dbus` module, provided by `python3-dbus` on Ubuntu. Apps must expose accessible controls.
+- On minimal Ubuntu or WSLg installations, Qt's XCB plugin may require `libxcb-icccm4`, `libxcb-image0`, `libxcb-keysyms1`, `libxcb-render-util0`, `libxcb-util1` and `libxcb-xinerama0`. Live voice may also require `libpulse-mainloop-glib0`. The installer accepts a local directory for these libraries via `--qt-libs`.
 
-### Use a verified candidate
+## First task
 
-For the installed tool, run `python tools/stage.py install <candidate-folder>` (use `py -3` on Windows or `python3` on Linux). Use a trusted build from this project. The checksums establish consistency with the local manifest, not a publisher signature. Add `--wheelhouse <folder>` to install dependencies offline. Add `--voice` for the optional local recognizer or, on Windows, `--wsl-voice <distribution> <linux-python>` for a local WSL worker. Linux can use `--qt-libs <folder>` for the listed client libraries when unavailable system-wide. Choose these options on first install of each commit.
+Try this in a disposable window. Substitute the names of controls that actually appear in your app.
 
-Open **Start.cmd** on Windows or run **./start.sh** on Linux. Both launch the selected installed wheel. The launcher stores a per-user pointer and isolated installations in the platform's local application data folder. `python tools/stage.py status` prints build information. `python tools/stage.py rollback` verifies the previous installation and selects it after the running version has closed. The installer does not replace existing shortcuts, register login tasks or start microphone capture.
+1. Select **Choose window** and ask **What can I do here?** Select a row or say **Show two** to locate a control.
+2. Ask **Where do I write the note?** If the app exposes an empty Note field, the bar identifies it.
+3. Enter **Put "Tulips" there, then open Settings.** Confirm the text and destination. The bar reads back the value before offering the next action.
+4. Enter **Actually, open Preview instead.** Check the new tab name and confirm. The verified write stays in place.
 
-The following installation commands are for running directly from a development checkout.
+To stop, press **Esc** in the bar or use **Stop**. During the second review, stopping preserves a short-lived navigation checkpoint. Within two minutes, choose the same window and type **Resume**. Review the remaining navigation again. The checkpoint can be used once and cannot replay the write.
 
-### Windows
+## What works
 
-```powershell
-py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .
-.\.venv\Scripts\python.exe -m desktop_control
-```
+| Goal | Example | Behavior |
+| --- | --- | --- |
+| Select an app | `Use Garden notes` | Exact window title, including punctuation. Duplicate names open a picker. |
+| Find a control | `Where is the Settings tab?` then `Open it` | Locates the tab and offers a review. |
+| Inspect changes | `Watch this window` | Tracks eligible controls and layout changes for up to a minute without capturing pixels. Typing, focus loss or Stop ends the watch. |
+| Write or revise | `Type in Note: "Tulips"`, then `Replace that with "Roses"` | The first write requires an empty field. Revision checks the original window, control and exact value. |
+| Undo a write | `Undo that` | Reviews a one-step undo of the most recent verified text edit in this window. |
+| Change a display setting | `Where do I turn on dark mode?` then `Turn it on` | Checks the current and requested states. Supported checkboxes are Dark mode, Show grid, Wrap text, Line numbers and Show ruler. |
+| Navigate | `Open the Settings tab and scroll down` | Reviews each step separately. A button request such as `Click Next` may require visual verification. |
+| Switch windows | `In Garden notes, type in Note: "Tulips" then in Presentation, open Preview` | After the first edit, select Continue to inspect the second window. Only tab selection or scrolling can follow. No text transfers between windows. |
 
-### Linux
+Use quotes when literal text contains instructions. Reviews expire after 30 seconds. An idle selection and the last verified edit expire after two minutes. Stop or switching windows clears the edit history. Inspect the destination before retrying any interrupted or unverified action.
 
-```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install .
-.venv/bin/python -m desktop_control
-```
+The current preview supports bounded commands and up to two steps. Control availability varies by app. It cannot reason about arbitrary desktop video or automatically recover an unverified action.
 
-Linux window control uses the session accessibility bus. The system interpreter at `/usr/bin/python3` needs the `dbus` module. Debian and Ubuntu provide it through `python3-dbus`. Apps must expose their controls through AT-SPI. Some toolkits and compositors provide only partial access.
-
-On a minimal Ubuntu desktop or WSLg session, Qt's XCB plugin may also require `libxcb-icccm4`, `libxcb-image0`, `libxcb-keysyms1`, `libxcb-render-util0`, `libxcb-util1`, and `libxcb-xinerama0`. Qt live speech uses `libpulse-mainloop-glib0`. If the window fails to open, check the plugin's shared libraries first.
-
-## Explore a window
-
-Choose one window. **What can I do here?** refreshes its available controls. Select a row, use Tab and Enter, or say **Show two**. The bar locates the control and asks you to review a separate command before changing it. Temporary numbers appear on supported single displays. Use **More controls** for the next page and **Clear marks** to dismiss. Targets are checked again before use.
-
-**Where do I turn on dark mode?** finds the named checkbox if the selected app exposes it. Follow with **Turn it on** or **Turn it off**. The bar checks the original state and verifies the requested final state. This is limited to checkboxes named Dark mode, Show grid, Wrap text, Line numbers and Show ruler. It does not change unrelated settings.
-
-Press **Ctrl+,** or right-click the command field and choose Settings. **Guidance only** disables desktop changes, including the optional manual pointer mode. You can also choose the summon key for the next launch, pause listening after 5, 10 or 20 seconds of silence, hide numbered labels, and use an opaque command bar. Preferences are local.
-
-**Ctrl+G → Inspect screen** lets you select the bar or the primary display. Capture a frame or freeze a preview before searching for a short phrase. Only an unambiguous match on one line gets a pin. OCR matches are guidance only. Windows uses its installed OCR language when Tesseract is unavailable. Linux supports Tesseract with English data. Set `DESKTOP_CONTROL_TESSERACT` to a local executable or stage a trusted Linux x86-64 Tesseract 5 installation with `--ocr-prefix <prefix>`. Use a prefix containing the bin, lib and share directories.
-
-**Watch this window** follows changes to eligible controls for up to a minute, without capturing screen pixels. It uses accessibility information and reports changes to the control list, layout or scroll position. Typing, starting a new command, dismissing the view or leaving the bar stops the watch. A list of controls cannot explain every change in a document.
-
-**Guide me to the preferences** can suggest a Settings tab by its name. The built-in vocabulary works offline. To try additional semantic matches with an already installed local Ollama `nomic-embed-text:latest` model, set `DESKTOP_CONTROL_LOCAL_GUIDE=1`. Only an explicit **Guide me** or **Help me find** request that needs a fallback sends the question and up to 32 eligible control labels and roles to `127.0.0.1:11434`. Labels can contain private information. Enable this only with a trusted local service. No model is downloaded. A suggestion never authorizes an action.
-
-## Try it in a disposable window
-
-Select **Choose window** and pick an ordinary local app with an empty text field. The bar lists commands for the controls the app exposes. Use throwaway text while testing.
-
-| Request | What happens |
-| --- | --- |
-| Control a window | Lists eligible open windows |
-| Type in Note: garden plans | Fills an empty field named Note and reads back the value |
-| Replace that with "blue irises" | Reviews a correction to the tool's most recent verified text in this window |
-| Undo that | Reviews a one-step undo of the last verified text edit |
-| Highlight the Settings tab | Locates a uniquely named tab and shows a marker on supported displays |
-| Open it | Offers to select the tab you just identified |
-| Click Next | Invokes a supported navigation button. Check the result in the app |
-| Scroll down | Moves a scroll control and checks its position |
-
-You can start with an action such as **Scroll down**. Pick the window from the menu that opens. Your request goes directly to review. If you know its exact title, try **Use Garden notes** or **In Garden notes, type in Note: Tulips**. Keep punctuation in the window title, including commas. A duplicate title opens a picker. A missing title never falls back to another app.
-
-Press Enter on a visible review or click **Confirm**. Editing the command cancels the previous review. Press Esc to disconnect. You can also ask **Where is the Settings tab?** and then say or type **Do it**. This opens a review for the highlighted tab. You still confirm before selection. If the bar reports a requested action without verification, check the actual result before trying again.
-
-Actions require confirmation. A review expires after 30 seconds. An idle selection expires after two minutes. Editing the request cancels pending work. Inspect the result before retrying an interrupted operation.
-
-Replacement and undo require an unchanged field, window, position and exact text. The bar remembers its own last verified edit in memory for up to two minutes. Stop, disconnection or a new selection clears it. The tool cannot undo arbitrary edits, button actions or application side effects.
+## Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl+Space | Show the bar. Global on Windows if available, app-local on Linux |
+| Ctrl+Space | Summon the bar or minimize it when idle. Global on Windows if available, app-local on Linux. |
 | Ctrl+Shift+Space | Alternate Windows shortcut when available |
-| Ctrl+Shift+W | Choose a window while the bar has focus |
+| Ctrl+Shift+W | Choose a window |
 | Ctrl+G | Open Desktop Guide |
-| Ctrl+, | Open local settings |
-| Ctrl+D | Dictate a request when local speech is configured |
-| Ctrl+Shift+D | Start or mute a live local voice session |
+| Ctrl+, | Open settings |
+| Ctrl+Shift+D | Start or mute live voice |
+| Ctrl+D | Dictate one clip for transcript review |
 | Esc | Stop the current operation in the bar or guide |
 | Ctrl+Q | Quit from the bar |
 
-On Windows, summon the bar from a different application and select **Use this window** within 30 seconds. The bar matches the previous process and window handle before inspecting its controls. If the window has changed or the shortcut is already in use, choose a window explicitly. Press the summon key again while the bar is idle to minimize it.
+On Windows, summon the bar from another app and select **Use this window** within 30 seconds. The bar checks the process and window handle before inspection. If the shortcut is in use, choose an available key in Settings and restart.
 
-## Live voice
+## Voice
 
-Choose a window, then click the microphone or press **Ctrl+Shift+D**. Wait for “Listening…” before speaking. Use **Ctrl+Shift+D** again or click the waveform to mute. Typing, losing focus, minimizing or pressing Esc also ends listening. The default silence timeout is ten seconds. The bar rejects continuous utterances longer than fifteen seconds.
+Choose a window and click the microphone. Wait for **Listening**. Interim captions never execute actions. A completed phrase can locate a control or open a review. Use Enter or Confirm to approve changes. Speaking again during review replaces the proposal. Typing, focus loss, minimizing or Esc ends live voice.
 
-The live session uses Qt's default 16 kHz mono input. Interim captions do not execute commands. The completed phrase can locate a control or open a review. Confirm changes by keyboard or button. Entering another phrase during review cancels the previous proposal. If an action was already in flight, check for partial changes before continuing.
+Live voice uses Qt's default 16 kHz mono input. The default silence timeout is ten seconds. Settings offers five, ten or twenty seconds. Continuous utterances longer than fifteen seconds are rejected.
 
-Live voice requires the local model and Python speech packages below. It does not require FFmpeg. To use a separate interpreter set `DESKTOP_CONTROL_SPEECH_PYTHON` to its absolute executable path. On Windows an optional WSL worker runs the same packaged recognizer in an explicitly selected distribution. Set both `DESKTOP_CONTROL_WSL_DISTRO` and `DESKTOP_CONTROL_WSL_PYTHON` (absolute Linux interpreter path) before launch. This shares the microphone samples with that local distribution over a pipe. It uses its cached English model. With this option enabled, Ctrl+D also uses the WSL worker for one five-second clip. Its transcript stays in the field for review.
+- **Local model** — Install the voice extra. Set `DESKTOP_CONTROL_SPEECH_MODEL` to a local faster-whisper English model directory, or use an existing cached `faster-whisper-small.en` model. Weights are never downloaded automatically. Set `DESKTOP_CONTROL_SPEECH_PYTHON` to use another trusted interpreter.
+- **Windows with WSL** — Install with `--wsl-voice <distribution> <absolute-linux-python>` or set both `DESKTOP_CONTROL_WSL_DISTRO` and `DESKTOP_CONTROL_WSL_PYTHON`. The worker uses the chosen local distribution's speech environment and cached model. Both live voice and Ctrl+D use this worker. Samples travel over a local pipe.
+- **Single-clip dictation** — Ctrl+D captures up to five seconds and leaves the transcript for review. Outside the WSL bridge, this uses FFmpeg. For native Windows dictation set `DESKTOP_CONTROL_MICROPHONE` to the exact DirectShow input name. Linux uses PulseAudio or ALSA.
 
-Run `python tools/stage.py status` to inspect the installed build. The `live_voice` section checks the configured worker, model files and Qt audio library. The `native_ffmpeg_speech` section describes the separate local FFmpeg path. Missing native FFmpeg dependencies do not disable a configured WSL worker. Diagnostics never open the microphone.
+In diagnostics, `live_voice` reports the configured worker and audio library. `native_ffmpeg_speech` describes a separate path. Diagnostics never open the microphone.
 
-## Optional dictation
+## Guidance and privacy
 
-Install the `voice` extra with `python -m pip install ".[voice]"` in your virtual environment. Install FFmpeg and set `DESKTOP_CONTROL_SPEECH_MODEL` to the path of a local faster-whisper English model directory. The app can also use an existing cached faster-whisper-small.en model. It never downloads weights automatically.
+**Guidance only** in Settings blocks desktop changes, including experimental pointer actions. Use this mode to explore an unfamiliar app. For numbered guidance, ask **Show controls**, **More controls** or **Clear marks**. On-screen numbers require a supported single display.
 
-For native Windows dictation without WSL, set `DESKTOP_CONTROL_MICROPHONE` to the exact DirectShow device name. On Linux, use a local PulseAudio or ALSA input. Run `python -m desktop_control --diagnose` to check prerequisites without recording. Dictation starts on request, captures up to five seconds and puts the transcript in the bar for review. Press Enter to continue.
+**Desktop Guide → Inspect screen** lets you capture the bar or primary display on request. Freeze a preview to search for text. A unique OCR match is guidance only. Windows can use its installed OCR language. Linux supports Tesseract with English data via `DESKTOP_CONTROL_TESSERACT` or a trusted Tesseract 5 installation via `--ocr-prefix` on Linux x86-64.
 
-## Control and privacy
+**Guide me to the preferences** uses control names and local synonyms. To enable additional semantic matching, set `DESKTOP_CONTROL_LOCAL_GUIDE=1` with an existing local Ollama `nomic-embed-text:latest` model. When a fallback is needed, an explicit **Guide me** or **Help me find** request sends the question and up to 32 eligible control labels and roles to `127.0.0.1:11434`. Labels may contain private information. Only enable this with a trusted local service. Suggestions never authorize actions.
 
-The command parser runs locally. There is no hosted service, account, analytics, general shell command, or remote control endpoint. The app uses Windows UI Automation through Windows PowerShell or Linux AT-SPI through D-Bus. It checks control identity and eligibility before requesting an action. A successful click request does not establish the outcome in a different application.
+Capture starts off. Audio and preview frames stay in memory. A recovery checkpoint contains a target fingerprint, direction and expiration. The app has no hosted service, account, analytics or remote-control endpoint. Phone conversations and photo sharing belong in your chat app.
 
-Screen capture starts off. The guide can show the bar or an explicitly selected display. Preview frames remain in memory. The optional experimental `--native-input` mode permits one separately reviewed pointer action on a compatible local display. Keep this mode off for ordinary use. WSL and Wayland disable raw pointer input. Physical keyboard and mouse interference may leave partial changes.
+Use trusted, reversible controls. Avoid terminals, passwords, sensitive documents, payments and submission controls. Providers can mislabel controls and apps may react to edits immediately. Leave experimental `--native-input` off for ordinary use. Raw pointer input is disabled under WSL and Wayland.
 
-Use only on trusted, reversible controls. Never target terminals, credentials, sensitive documents, payment flows or submission controls. Accessibility providers can mislabel controls. A target application may have side effects when text changes. Keep the destination visible and check each request.
+## Development
 
-## Testing
+For source development, use a dedicated Python environment. From the checkout run `python -m pip install .` and `python -m desktop_control`. Use `python -m pip install ".[voice]"` for optional speech packages. A direct source run reports development status.
 
-```sh
-python -m unittest discover -s tests
-```
-
-The tests use synthetic inputs. Optional recognition tests skip when the local speech stack is missing. Run `python -m tools.check_native --trials 2` from a checkout in an interactive desktop session to exercise a separate disposable Qt window on Windows or GTK 3 window on Linux. This check restricts discovery to its own child process and reads the result back from the test application. Every second trial closes and recreates the bar after Stop and checks that Resume cannot replay a completed action. Standalone Linux desktops, different application toolkits and physical microphone setups need separate validation.
-
-## Build and identify a candidate
-
-Use a clean Git checkout and a dedicated Python environment with the versions in `tools/build-requirements.txt`. Run `python tools/build.py`. The script checks the file list, exports the commit and builds an offline wheel. It places the wheel, source ZIP and SHA-256 manifest in a versioned folder under `dist/`. Repeating a build of the same commit checks the bytes against the existing candidate. The script never publishes.
-
-Install the wheel into a test environment, leave the checkout, and run `python -m desktop_control --diagnose`. Compare the version, imported location and commit with the manifest. An unstamped local install or direct source run reports development status. The instance lock PID is a hint. If another build owns the lock, finish pending work and quit it before switching versions.
-
-Use the installed Python with `python -I path/to/tools/check_install.py path/to/candidate` to verify the manifest, installed files, command line, offscreen GUI, single-instance behavior and shutdown. Use `python -m tools.check_native --speech --trials 2` from a checkout to test the voice workflow with FFmpeg-generated English phrases. This uses the local recognizer and replaces microphone access with a synthetic audio source. See the [roadmap](ROADMAP.md) for release criteria.
+See [engineering and release guidance](ROADMAP.md) for focused checks, building from a clean commit, and the current limitations.
