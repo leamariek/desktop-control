@@ -1,6 +1,8 @@
 """Local bar behavior with an isolated window catalog and no desktop access."""
 
 import os
+import tempfile
+from pathlib import Path
 import time
 import unittest
 from unittest.mock import patch
@@ -8,7 +10,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt5 import QtWidgets
 from PyQt5.QtTest import QTest
-from desktop_control import access, control
+from desktop_control import access, control, tasks
 
 
 class Commands(unittest.TestCase):
@@ -138,3 +140,102 @@ class Commands(unittest.TestCase):
             self.send("In Garden, notes, highlight the Settings tab")
             self.assertIsNotNone(self.bar.pointed)
             self.assertEqual(self.bar.pointed.window, target)
+
+    def confirm(self):
+        self.bar.activateWindow()
+        QTest.qWait(30)
+        self.send("")
+
+    def test_redirect_after_verified_write(self):
+        self.items.append(
+            dict(name="Preview", kind="tab", id="preview", position="120,140")
+        )
+        with patch.object(
+            access, "request", return_value={"result": "verified"}
+        ) as native:
+            self.send("Use Garden notes")
+            self.send("Where do I write the note?")
+            self.assertIn("Note", self.bar.note.text())
+            self.assertIsNone(self.bar.review)
+            self.send("Put ‘Tulips’ there, then open Settings.")
+            self.assertEqual(self.bar.review.text, "Tulips")
+            self.assertTrue(self.bar.stop.isVisible())
+            native.assert_not_called()
+            self.confirm()
+            old = self.bar.review
+            self.assertEqual(old.item["name"], "Settings")
+            self.bar.edited("Actually")
+            self.send("Actually, open Preview instead.")
+            self.assertEqual(self.bar.review.item["name"], "Preview")
+            self.confirm()
+            self.assertFalse(old.used)
+            self.assertEqual(
+                [c.args[0]["item"]["id"] for c in native.call_args_list],
+                ["editor", "preview"],
+            )
+
+    def test_ambiguous_suffix_never_becomes_field_text(self):
+        self.send(
+            "In Garden notes, type in Note: Tulips and then open the Settings tab"
+        )
+        self.assertIsNone(self.bar.review)
+        self.assertIn("quote", self.bar.note.text().lower())
+        self.send(
+            'In Garden notes, type in Note: "Tulips and then open the Settings tab"'
+        )
+        self.assertEqual(self.bar.review.text, "Tulips and then open the Settings tab")
+
+    def test_unverified_step_blocks_continuation(self):
+        self.items.append(dict(kind="scroll", name="Page", id="page", position=0))
+        self.send("In Garden notes, open the Settings tab and scroll down")
+        self.assertEqual(self.bar.review.item["kind"], "tab")
+        with patch.object(access.Review, "execute", return_value="requested"):
+            self.confirm()
+        self.assertIsNone(self.bar.review)
+        self.assertIn("Check", self.bar.note.text())
+
+    def test_field_followup_rejects_replacement(self):
+        self.send("Use Garden notes")
+        self.send("Show me the Note field")
+        self.items[0] = dict(self.items[0], id="replacement")
+        self.send("Put ‘Tulips’ there")
+        self.assertIsNone(self.bar.review)
+
+    def test_stop_drops_second_step(self):
+        with patch.object(access.Review, "execute", return_value="verified") as action:
+            self.send('In Garden notes, type in Note: "Tulips" then open Settings')
+            self.confirm()
+            self.assertEqual(self.bar.review.item["kind"], "tab")
+            self.bar.stop.click()
+            self.assertIsNone(self.bar.review)
+            self.assertIsNone(self.bar.selected)
+            self.assertEqual(action.call_count, 1)
+
+    def test_restart_offers_only_the_remaining_navigation_once(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(
+                access, "request", return_value={"result": "verified"}
+            ) as native,
+        ):
+            path = Path(folder) / "navigation.json"
+            self.bar.checkpoint = tasks.Checkpoint(path)
+            self.send('In Garden notes, type in Note: "Tulips" then open Settings')
+            self.confirm()
+            self.bar.stop.click()
+            self.bar.close()
+            self.assertNotIn("Tulips", path.read_text())
+            self.bar = control.Desktop(checkpoint=tasks.Checkpoint(path))
+            self.bar.show()
+            self.addCleanup(self.bar.close)
+            self.send("Use Garden notes")
+            self.send("Resume")
+            self.assertEqual(self.bar.review.item["name"], "Settings")
+            self.assertEqual(native.call_count, 1)
+            self.confirm()
+            self.send("Resume")
+            self.assertIsNone(self.bar.review)
+            self.assertEqual(
+                [c.args[0]["item"]["id"] for c in native.call_args_list],
+                ["editor", "settings"],
+            )

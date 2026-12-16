@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "desktop-control"
-version = "0.1.2"
+version = "0.2.0.dev1"
 description = "A local command bar for supervised Windows and Linux desktop actions"
 requires-python = ">=3.11"
 dependencies = ["PyQt5>=5.15.10,<5.16"]
@@ -19,4 +19,4 @@ desktop-control = "desktop_control.__main__:main"
 packages = ["desktop_control"]
 
 [tool.setuptools.package-data]
-desktop_control = ["access_windows.ps1"]
+desktop_control = ["access_windows.ps1", "commit.txt"]

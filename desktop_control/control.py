@@ -4,16 +4,19 @@ import re, time, threading
 from PyQt5 import QtCore as Q, QtWidgets as W
 from desktop_control.capsule import Capsule
 from desktop_control.glass import style_menu
-from . import access
+from . import access, tasks
 
 
 class Desktop(Capsule):
     ready = Q.pyqtSignal(int, object, object)
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, checkpoint=None, **kwargs):
+        self.checkpoint = checkpoint
+        self.resumable = False
         self.selected = None
         self.review = None
         self.pointed = None
+        self.following = ""
         self.picker = None
         self.pending = None
         self.until = 0
@@ -80,7 +83,7 @@ class Desktop(Capsule):
         if self.pointed and self.pointed.expires <= time.time():
             self.pointed = None
             self.marker.hide()
-            self.display("Highlight expired. Ask me to find the tab again.")
+            self.display("Highlight expired. Ask me to locate the control again.")
         if (
             self.review
             and self.review.expires <= time.time()
@@ -92,13 +95,20 @@ class Desktop(Capsule):
             self.display("Window selection expired. Choose a window again.")
 
     def clear_info(self):
+        if self.resumable:
+            self.resumable = False
+            self.checkpoint.clear()
         self.review = None
+        self.following = ""
         super().clear_info()
 
     def stop_work(self):
+        paused = self.resumable
+        self.resumable = False
         self.pointed = None
         self.marker.hide()
         self.selected = self.review = self.pending = None
+        self.following = ""
         interrupted = self.applying
         self.applying = False
         if self.picker:
@@ -108,6 +118,10 @@ class Desktop(Capsule):
         if interrupted:
             self.display(
                 "Stopped. Check the selected window for a partial result before retrying."
+            )
+        elif paused:
+            self.display(
+                "Stopped after step 1. Choose the same window and type Resume within two minutes."
             )
 
     def launch_job(self, fn, callback, applying=False):
@@ -163,9 +177,32 @@ class Desktop(Capsule):
             text.strip(),
             flags=re.I,
         )
+        # Submission also covers dictation and programmatic changes, which do
+        # not necessarily emit QLineEdit.textEdited.
+        if self.resumable:
+            self.clear_info()
+        self.review = None
+        self.following = ""
+        text = re.sub(r"^actually[,\s]+", "", text, flags=re.I)
+        redirect = re.fullmatch(r"(?:open|select) (.+?) instead[.?!]?", text, re.I)
+        if redirect:
+            text = tasks.navigation("Open " + redirect[1])
         t = text.rstrip("?!.,").casefold()
         previous, self.pointed = self.pointed, None
         self.marker.hide()
+        if t == "resume":
+            if not self.selected or time.monotonic() >= self.until:
+                self.display("Choose the same window first, then type Resume.")
+                return
+            saved = self.checkpoint.take() if self.checkpoint else None
+            if not saved:
+                self.display("No pending navigation. Nothing was repeated.")
+                return
+            target = self.selected
+            self.launch_job(
+                lambda event: tasks.resume(target, saved, event), self.show_review
+            )
+            return
         # A title can itself contain commas or end in punctuation.
         scoped = re.fullmatch(
             r"(?:in|on) (.{1,110}?),\s*((?:click|type|write|scroll|press|open|highlight)\b.+)",
@@ -181,16 +218,33 @@ class Desktop(Capsule):
             t = text.casefold()
         if scoped:
             try:
-                access.parse(scoped[2])
-            except ValueError:
-                self.display("Try a tab, an empty text field, or a navigation control.")
+                tasks.parse(scoped[2])
+            except ValueError as error:
+                self.display(str(error))
                 return
             self.choose(scoped[2], scoped[1])
+            return
+        if t.startswith("put "):
+            if (
+                not isinstance(previous, tasks.Field)
+                or previous.window != self.selected
+                or time.time() >= previous.expires
+                or time.monotonic() >= self.until
+            ):
+                self.display("Find the field again before entering text.")
+                return
+            try:
+                plan = tasks.parse(text, previous)
+            except ValueError as error:
+                self.display(str(error))
+                return
+            self.prepare(plan, previous.item)
             return
         if t == "open it" or (previous and t in ("do it", "click it", "select it")):
             self.field.clear()
             if (
                 previous
+                and not isinstance(previous, tasks.Field)
                 and self.selected == previous.window
                 and time.time() < previous.expires
             ):
@@ -213,27 +267,34 @@ class Desktop(Capsule):
             self.choose()
         elif use:
             self.choose("", use[1])
-        elif re.match(r"^(?:click|type|write|scroll|press|open|highlight)\b", t):
+        elif re.match(
+            r"^(?:click|type|write|scroll|press|open|highlight|show me|find|where is|where do i)\b",
+            t,
+        ):
             try:
-                access.parse(text)
-            except ValueError:
-                self.display(
-                    "Try “Highlight the Settings tab”, “Type hello” or “Scroll down”."
-                )
+                plan = tasks.parse(text)
+            except ValueError as error:
+                self.display(str(error))
                 return
             if not self.selected or time.monotonic() >= self.until:
                 self.choose(text)
             else:
-                self.prepare(text)
+                self.prepare(plan)
         else:
             self.selected = self.review = None
             super().dispatch(text)
 
     def point(self, review):
-        if review.item["kind"] != "tab" or self.selected != review.window:
+        if self.selected != review.window:
             return
         self.pointed = review
-        x, y = map(int, review.item["position"].split(","))
+        if review.item.get("position"):
+            self.show_marker(review.item["position"])
+        hint = "Put “Tulips” there" if isinstance(review, tasks.Field) else "Open it"
+        self.display(f"Found {review.item['name']}. Try “{hint}” within 30 seconds.")
+
+    def show_marker(self, position):
+        x, y = map(int, position.split(","))
         app = W.QApplication.instance()
         screen = app.primaryScreen()
         ratio = screen.devicePixelRatio()
@@ -243,20 +304,31 @@ class Desktop(Capsule):
             and screen.geometry().contains(round(x / ratio), round(y / ratio))
         ):
             self.marker.show_at(round(x / ratio), round(y / ratio))
-        self.display(
-            "Found "
-            + review.item["name"]
-            + ". Say or type “Open it” within 30 seconds to review."
-        )
 
-    def prepare(self, text):
+    def prepare(self, plan, expected=None, continuation=False):
         target = self.selected
-        self.launch_job(
-            lambda event: access.Review(target, text, event),
-            self.point
-            if text.casefold().startswith("highlight ")
-            else self.show_review,
-        )
+        if plan.field is not None:
+
+            def locate(event):
+                item = access.match(access.inspect(target, event), "type", plan.field)
+                return tasks.Field(target, item, time.time() + 30)
+
+            self.launch_job(locate, self.point)
+            return
+
+        def inspect(event):
+            review = access.Review(target, plan.first, event)
+            if expected is not None and expected != review.item:
+                raise ValueError("The field changed.")
+            return review
+
+        if plan.first.casefold().startswith("highlight "):
+            self.launch_job(inspect, self.point)
+        else:
+            self.launch_job(
+                inspect,
+                lambda review: self.show_review(review, plan.following, continuation),
+            )
 
     def choose(self, request="", title=""):
         self.cancel_current()
@@ -309,7 +381,7 @@ class Desktop(Capsule):
         self.selected = target
         self.until = time.monotonic() + 120
         if request:
-            self.prepare(request)
+            self.prepare(tasks.parse(request))
         else:
             self.launch_job(lambda event: access.inspect(target, event), self.describe)
 
@@ -344,10 +416,16 @@ class Desktop(Capsule):
             self.choose,
         )
 
-    def show_review(self, review):
+    def show_review(self, review, following="", continuation=False):
         if self.selected != review.window:
             return
+        if self.checkpoint:
+            self.checkpoint.clear()
+            if continuation:
+                self.checkpoint.save(review)
+                self.resumable = True
         self.review = review
+        self.following = following
         self.field.setFocus()
         label = review.item["name"] or "unnamed control"
         what = {
@@ -356,8 +434,10 @@ class Desktop(Capsule):
             "tab": "Select tab",
             "scroll": "Scroll " + ("down" if review.direction > 0 else "up"),
         }[review.item["kind"]]
+        later = f"\nNext for review · {following}" if following else ""
+        prefix = "Step 1 verified. " if continuation else ""
         self.display(
-            f"{self.selected['title']}\n{what}   ·   {label}\nEnter confirms. Esc stops.",
+            f"{self.selected['title']}\n{prefix}{what}   ·   {label}{later}\nEnter confirms. Esc stops.",
             "Confirm",
             lambda: self.apply_review(review),
         )
@@ -372,16 +452,23 @@ class Desktop(Capsule):
         ):
             self.cancel_current()
             return
+        if self.resumable:
+            self.checkpoint.clear()
+            self.resumable = False
         self.review = None
+        following, self.following = self.following, ""
         self.until = time.monotonic() + 120
         self.launch_job(
             lambda event: review.execute(event),
-            lambda result: self.done(review, result),
+            lambda result: self.done(review, result, following),
             True,
         )
 
-    def done(self, review, result):
+    def done(self, review, result, following=""):
         kind = review.item["kind"]
+        if result == "verified" and following and review.window == self.selected:
+            self.prepare(tasks.Plan(following), continuation=True)
+            return
         msg = {
             "type": "Text requested. Check the field before retrying.",
             "scroll": "Scroll requested. Check the position before retrying.",

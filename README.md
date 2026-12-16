@@ -4,6 +4,18 @@ A small, local command bar for Windows and Linux. Type or dictate a request, cho
 
 Try **Highlight the Settings tab**, then **Open it**. The bar keeps that target for 30 seconds. Confirm the action to select the tab. Press Esc in the bar to disconnect.
 
+## Try a correction
+
+Choose a disposable window that exposes an empty Note field and tabs for Settings and Preview. The bar uses accessible names, so substitute the names in your app.
+
+1. Ask **Where do I write the note?** The bar finds the field without changing it.
+2. Enter **Put "Tulips" there, then open Settings.** Check the destination and confirm the text. After exact readback, the bar presents the tab for a separate review.
+3. Before confirming, enter **Actually, open Preview instead.** The old review is canceled. Confirm Preview.
+
+You can also start with **Type in Note: "Tulips" then open Settings** or **Open the Settings tab and scroll down**. Use quotes around text containing instructions. Ambiguous unquoted sequences ask for clarification. This grammar supports two steps in one selected window.
+
+Stop during the second review to pause. Within two minutes choose the same window, type **Resume**, then review again. The local checkpoint holds only a fingerprint of the target, a direction and an expiration time. Resuming consumes it even if the check fails. It cannot repeat a write. If you interrupt an action in flight, inspect the application before retrying.
+
 ## Get started
 
 Use Python 3.11 or newer with a graphical desktop. Run these commands from the repository root.
@@ -75,4 +87,10 @@ Use only on trusted, reversible controls. Never target terminals, credentials, s
 python -m unittest discover -s tests
 ```
 
-The tests use synthetic inputs. Optional recognition tests skip when the local speech stack is missing. Separate manual checks exercised a Qt window on Windows and a GTK window on Linux under WSLg. Standalone Linux desktops, different application toolkits and physical microphone setups need separate validation.
+The tests use synthetic inputs. Optional recognition tests skip when the local speech stack is missing. Run `python -m tools.check_native` from a checkout in an interactive desktop session to exercise a separate disposable Qt window on Windows or GTK 3 window on Linux. This check restricts discovery to its own child process and reads the result back from the test application. Standalone Linux desktops, different application toolkits and physical microphone setups need separate validation.
+
+## Build and identify a candidate
+
+Use a clean Git checkout and a dedicated Python environment with the versions in `tools/build-requirements.txt`. Run `python tools/build.py`. The script checks the file list, exports the commit and builds an offline wheel. It places the wheel, source ZIP and SHA-256 manifest in a versioned folder under `dist/`. Repeating a build of the same commit checks the bytes against the existing candidate. The script never publishes.
+
+Install the wheel into a test environment, leave the checkout, and run `python -m desktop_control --diagnose`. Compare the version, imported location and commit with the manifest. An unstamped local install or direct source run reports development status. The instance lock PID is a hint, not a health check. See the [roadmap](ROADMAP.md) for release criteria.

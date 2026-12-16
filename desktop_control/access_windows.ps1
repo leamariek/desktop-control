@@ -37,7 +37,9 @@ foreach($node in $top.FindAll($T::Descendants,$all)){
   $c=$node.Current
   $kind=$null;$pos=$null;$method=''
   $p=$null
-  if($c.ControlType.ProgrammaticName -in @('ControlType.Edit','ControlType.Document') -and $node.TryGetCurrentPattern($V::Pattern,[ref]$p) -and !$p.Current.IsReadOnly -and $p.Current.Value -ceq ''){$kind='type'}
+  if($c.ControlType.ProgrammaticName -in @('ControlType.Edit','ControlType.Document') -and $node.TryGetCurrentPattern($V::Pattern,[ref]$p) -and !$p.Current.IsReadOnly -and $p.Current.Value -ceq ''){
+   $kind='type';$b=$c.BoundingRectangle;$pos="$([int]($b.X+$b.Width/2)),$([int]($b.Y+$b.Height/2))"
+  }
   elseif($c.ControlType.ProgrammaticName -eq 'ControlType.TabItem'){
    if($node.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$p)){$method='select'}
    elseif($node.TryGetCurrentPattern($I::Pattern,[ref]$p)){$method='invoke'}

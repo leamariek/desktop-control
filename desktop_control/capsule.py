@@ -159,17 +159,18 @@ class Capsule(W.QWidget):
         if not hasattr(self, "info"):
             return
         avail = self.geometry_available()
-        self.stop.setVisible(self.busy())
+        stoppable = self.busy() or getattr(self, "review", None) is not None
+        self.stop.setVisible(stoppable)
         self.mic.recording = self.cancel_voice is not None
         self.mic.update()
-        reserve = 88 if self.busy() else 54
+        reserve = 88 if stoppable else 54
         text_width = self.field.fontMetrics().horizontalAdvance(self.field.text())
         width = min(
             max(300, text_width + reserve + 32, 364 if not self.info.isHidden() else 0),
             max(240, min(800, avail.width() - 48)),
         )
         self.field.setGeometry(42, 15, width - reserve - 20, 32)
-        self.mic.move(width - (54 if self.busy() else 20), 15)
+        self.mic.move(width - (54 if stoppable else 20), 15)
         self.stop.move(width - 20, 15)
         self.dismiss.move(11, 2)
         self.info.setFixedWidth(width)

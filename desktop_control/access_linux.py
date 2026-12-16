@@ -107,9 +107,16 @@ def run(req):
             ):
                 if int(prop(o, "Text", "CharacterCount")) == 0:
                     kind = "type"
+                    if "Component" in caps:
+                        x, y, w, h = dbus.Interface(o, A + "Component").GetExtents(
+                            dbus.UInt32(0)
+                        )
+                        position = f"{int(x + w // 2)},{int(y + h // 2)}"
             elif role == "page tab" and "Component" in caps:
                 kind = "tab"
-                x, y, w, h = dbus.Interface(o, A + "Component").GetExtents(dbus.UInt32(0))
+                x, y, w, h = dbus.Interface(o, A + "Component").GetExtents(
+                    dbus.UInt32(0)
+                )
                 position = f"{int(x + w // 2)},{int(y + h // 2)}"
             elif role in ("button", "push button") and "Action" in caps:
                 kind = "click"

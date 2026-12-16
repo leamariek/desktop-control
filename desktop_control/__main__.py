@@ -5,15 +5,38 @@ import ctypes
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from . import speech, access
+from . import speech, access, identity, __version__
+from .tasks import Checkpoint
+
+
+def state_directory():
+    from PyQt5.QtCore import QStandardPaths
+
+    return Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation))
+
+
+def diagnostics():
+    from PyQt5.QtCore import QCoreApplication, QLockFile
+
+    app = QCoreApplication.instance() or QCoreApplication(["desktop-control"])
+    app.setApplicationName("desktop-control")
+    lock = QLockFile(str(state_directory() / "window.lock"))
+    ok, pid, _, _ = lock.getLockInfo()
+    return {
+        **identity(),
+        "instance_lock_pid": pid if ok else None,
+        "accessibility": "UI Automation" if access.windows else "AT-SPI",
+        **speech.capability(),
+    }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument(
         "--diagnose",
         action="store_true",
-        help="Check speech dependencies without recording",
+        help="Show build identity, instance lock and speech setup without recording",
     )
     parser.add_argument(
         "--native-input",
@@ -22,7 +45,7 @@ def main():
     )
     args = parser.parse_args()
     if args.diagnose:
-        print(json.dumps(speech.capability(), indent=2))
+        print(json.dumps(diagnostics(), indent=2))
         return 0
     from PyQt5 import QtCore as Q, QtWidgets as W
     from .glass import application_icon
@@ -39,9 +62,7 @@ def main():
     app = W.QApplication(["desktop-control"])
     app.setApplicationName("desktop-control")
     app.setWindowIcon(application_icon())
-    state = Path(
-        Q.QStandardPaths.writableLocation(Q.QStandardPaths.AppLocalDataLocation)
-    )
+    state = state_directory()
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     lock = Q.QLockFile(str(state / "window.lock"))
     if not lock.tryLock(0):
@@ -54,6 +75,7 @@ def main():
             examples=("Control a window",), mic_hint="Dictate for five seconds (Ctrl+D)"
         )
         bar = Desktop(
+            checkpoint=Checkpoint(state / "navigation.json"),
             speech=speech,
             guide_factory=lambda: Guide(access.snapshot, args.native_input, bar),
             commands=hints,
