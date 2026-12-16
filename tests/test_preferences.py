@@ -19,12 +19,22 @@ class Settings(unittest.TestCase):
 
     def test_file_roundtrip_and_corruption(self):
         self.assertEqual(Preferences.load(self.path), Preferences())
+        self.path.write_text('{"labels": false}')
+        self.assertEqual(
+            Preferences.load(self.path), Preferences(labels=False, pace="fast")
+        )
         expected = Preferences(
-            shortcut="Ctrl+Alt+D", silence=5, opacity=True, labels=False
+            shortcut="Ctrl+Alt+D",
+            silence=5,
+            opacity=True,
+            labels=False,
+            pace="balanced",
         )
         expected.save(self.path)
         self.assertEqual(Preferences.load(self.path), expected)
         for bad in (
+            '{"pace": "unknown"}',
+            '{"pace": 0}',
             '{"silence": 7}',
             '{"guidance_only": 0}',
             "[]",
@@ -43,6 +53,7 @@ class Settings(unittest.TestCase):
             dialog = self.app.activeModalWidget()
             if isinstance(dialog, PreferencesDialog):
                 dialog.fields["guidance_only"].setCurrentIndex(1)
+                dialog.fields["pace"].setCurrentIndex(0)
                 dialog.fields["silence"].setCurrentIndex(2)
                 dialog.accept()
 
@@ -55,8 +66,22 @@ class Settings(unittest.TestCase):
         )
         bar.settings()
         self.assertTrue(bar.preferences.guidance_only)
+        self.assertEqual(bar.preferences.pace, "deliberate")
         self.assertEqual(bar.preferences.silence, 20)
         self.assertEqual(bar.preferences, Preferences.load(self.path))
+
+    def test_settings_fit_compact_display(self):
+        bar = Desktop()
+        self.addCleanup(bar.close)
+        screen = QtCore.QRect(0, 0, 400, 300)
+        with patch.object(bar, "geometry_available", return_value=screen):
+            dialog = PreferencesDialog(bar, Preferences(pace="balanced"))
+            self.addCleanup(dialog.close)
+            dialog.show()
+            self.app.processEvents()
+            self.assertEqual(dialog.fields["pace"].currentData(), "balanced")
+            self.assertLessEqual(dialog.width(), screen.width())
+            self.assertLessEqual(dialog.height(), screen.height())
 
     def test_guidance_only_never_arms_or_executes(self):
         from types import SimpleNamespace

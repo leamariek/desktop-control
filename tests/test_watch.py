@@ -1,5 +1,6 @@
 """Read-only observations with synthetic controls and no native providers."""
 
+from concurrent.futures import CancelledError
 import os
 import time
 import unittest
@@ -10,6 +11,7 @@ from PyQt5 import QtCore, QtWidgets
 from PyQt5.QtTest import QTest
 
 from desktop_control import access, control, watch
+from desktop_control.worker import TargetUnavailable
 
 
 class WatchTests(unittest.TestCase):
@@ -76,12 +78,34 @@ class WatchTests(unittest.TestCase):
                 interrupt()
                 self.assertIsNone(self.bar.watching)
 
-    def test_lost_provider_disarms(self):
-        with patch.object(access, "inspect", side_effect=ValueError):
-            self.bar.dispatch("Watch this window")
-            self.wait()
-            self.assertIsNone(self.bar.watching)
-            self.assertIsNone(self.bar.review)
+    def test_watch_failures_disarm_without_disclosing_details(self):
+        for error, message in (
+            (TargetUnavailable, "Window unavailable"),
+            (TimeoutError, "timed out"),
+            (CancelledError, "cancelled"),
+            (ValueError, "Accessibility check failed"),
+        ):
+            with self.subTest(error=error), patch.object(
+                access, "inspect", side_effect=[[self.note], error("private details")]
+            ):
+                self.bar.selected = {"title": "Notes", "pid": 1}
+                self.bar.dispatch("Watch this window")
+                self.wait()
+                self.bar.watching.poll()
+                self.wait()
+                self.assertIsNone(self.bar.watching)
+                self.assertIsNone(self.bar.selected)
+                self.assertIsNone(self.bar.catalog)
+                self.assertIn(message, self.bar.note.text())
+                self.assertNotIn("private details", self.bar.note.text())
+
+    def test_focus_loss_cancels_pending_review_lookup(self):
+        self.bar.launch_job(lambda event: event.wait(1), self.fail)
+        event = self.bar.request_cancel
+        self.bar.focus_changed(QtCore.Qt.ApplicationInactive)
+        self.assertTrue(event.is_set())
+        self.assertIsNone(self.bar.selected)
+        self.assertIsNone(self.bar.pending)
 
     def test_changed_position_is_reported(self):
         self.assertIn(

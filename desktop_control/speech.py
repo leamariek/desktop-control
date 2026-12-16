@@ -56,6 +56,10 @@ def _check_canceled(cancel: Event | None) -> None:
         raise CancelledError("Dictation canceled.")
 
 
+class ProcessTimeout(RuntimeError):
+    """The subprocess exceeded the caller's deadline."""
+
+
 def _run(
     command: list[str],
     timeout: float,
@@ -92,7 +96,7 @@ def _run(
                     _check_canceled(cancel)
                     remaining = deadline - monotonic()
                     if remaining <= 0:
-                        raise RuntimeError(f"{message} The audio process timed out.")
+                        raise ProcessTimeout(f"{message} The process timed out.")
                     wait = (
                         min(remaining, _CANCEL_POLL_SECONDS)
                         if cancel is not None

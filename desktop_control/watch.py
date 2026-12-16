@@ -1,12 +1,14 @@
 """Read-only monitoring of eligible controls in a single, user-chosen window."""
 
 from collections import Counter
+from concurrent.futures import CancelledError
 import threading
 import time
 
 from PyQt5 import QtCore as Q
 
-from . import access
+from . import access, speech
+from .worker import TargetUnavailable
 
 
 def difference(old, new):
@@ -29,7 +31,7 @@ class Watch(Q.QObject):
 
     updated = Q.pyqtSignal(object, str)
     stopped = Q.pyqtSignal(str)
-    observed = Q.pyqtSignal(object)
+    observed = Q.pyqtSignal(object, str)
 
     def __init__(self, parent, target):
         super().__init__(parent)
@@ -57,24 +59,34 @@ class Watch(Q.QObject):
         self.pending = True
 
         def read():
+            items, reason = None, ""
             try:
                 items = access.inspect(self.window, self.cancel)
+            except TargetUnavailable:
+                reason = "Window unavailable or changed."
+            except (TimeoutError, speech.ProcessTimeout):
+                reason = "Window check timed out."
+            except CancelledError:
+                reason = "Window check cancelled."
             except Exception:
-                items = None
+                reason = "Accessibility check failed."
             if not self.cancel.is_set():
                 try:
-                    self.observed.emit(items)
+                    self.observed.emit(items, reason)
                 except RuntimeError:
                     pass  # Window closed while the callback was queued.
 
         threading.Thread(target=read, daemon=True).start()
 
-    def accept(self, items):
+    def accept(self, items, reason=""):
         self.pending = False
         if self.cancel.is_set():
             return
-        if items is None or time.monotonic() >= self.expires:
-            self.stop("Watch ended. Choose the window again to refresh.")
+        if time.monotonic() >= self.expires:
+            self.stop("One minute elapsed. Ask to watch again.")
+            return
+        if items is None:
+            self.stop(f"{reason} Choose the window again.")
             return
         if self.previous is None:
             summary = "Watching available controls for one minute."

@@ -6,7 +6,19 @@ from desktop_control.capsule import Capsule
 from desktop_control.glass import style_menu
 from . import access, tasks, controls, badges, suggest
 from .watch import Watch
-from .preferences import Preferences, PreferencesDialog
+from .preferences import PACE_SECONDS, Preferences, PreferencesDialog
+
+NOTE_SECONDS = 60
+NOTE = re.compile(
+    r"(?:(?:add|put|place|pin|leave) (?:a )?note|note)"
+    r"(?: (?:here|there|on (?:it|this|that)))?\s*[:,]\s*(.*)",
+    re.I | re.S,
+)
+NOTE_CLEAR = {
+    f"{verb} {what}"
+    for verb in ("clear", "remove", "hide", "delete")
+    for what in ("note", "notes", "the note", "my note")
+}
 
 
 class Desktop(Capsule):
@@ -22,23 +34,27 @@ class Desktop(Capsule):
         self.handoff = None
         self.selected = None
         self.review = None
+        self.waiting = None
         self.pointed = None
+        self.annotated = None
         self.following = ""
         self.picker = None
         self.pending = None
         self.until = 0
         self.applying = False
         super().__init__(*args, **kwargs)
-        from .guide import Marker
-
-        self.marker = Marker(self)
+        self.marker = badges.AssistantPointer(self)
         self.labels = badges.Badges(self)
+        self.annotation = badges.Note(self)
         self.catalog = None
         self.watching = None
         self.ready.connect(self.complete)
         self.expiry = Q.QTimer(self)
         self.expiry.timeout.connect(self.expire)
         self.expiry.start(400)
+        self.countdown = Q.QTimer(self)
+        self.countdown.setTimerType(Q.Qt.PreciseTimer)
+        self.countdown.timeout.connect(self.countdown_tick)
         self.window_key = W.QShortcut("Ctrl+Shift+W", self)
         self.window_key.activated.connect(self.choose)
         self.settings_key = W.QShortcut("Ctrl+,", self)
@@ -172,10 +188,11 @@ class Desktop(Capsule):
 
     def focus_changed(self, state):
         if state != Q.Qt.ApplicationActive:
-            self.end_watch("Watching paused. Choose the window again to restart.")
+            self.end_watch("Focus changed. Choose the window again.")
             self.clear_marks()
+            self.clear_note()
         if state != Q.Qt.ApplicationActive and (
-            self.review or self.applying or self.live or self.handoff
+            self.review or self.request_cancel is not None or self.live or self.handoff
         ):
             self.cancel_current()
 
@@ -186,6 +203,10 @@ class Desktop(Capsule):
             return
         if self.last_write and self.last_write[1] <= time.monotonic():
             self.last_write = None
+        if self.annotated and (
+            self.annotated[2] <= time.monotonic() or self.annotated[0] != self.selected
+        ):
+            self.clear_note()
         if not self.watching and self.catalog and self.catalog[2] <= time.monotonic():
             self.clear_marks()
             if not self.field.text() and not self.busy():
@@ -212,6 +233,7 @@ class Desktop(Capsule):
         self.clear_info()
 
     def clear_info(self):
+        self.marker.hide()
         self.handoff = None
         if self.resumable:
             self.resumable = False
@@ -220,13 +242,20 @@ class Desktop(Capsule):
         self.following = ""
         super().clear_info()
 
+    def busy(self):
+        return self.waiting is not None or super().busy()
+
     def stop_work(self):
+        self.countdown.stop()
+        self.waiting = None
+        self.back.setText("Dismiss")
         self.foreground_ref = None
         self.end_watch()
         self.last_write = None
         paused = self.resumable
         self.resumable = False
         self.clear_marks()
+        self.clear_note()
         self.selected = self.review = self.pending = None
         self.following = ""
         interrupted = self.applying
@@ -323,6 +352,15 @@ class Desktop(Capsule):
         self.foreground_ref = None
         previous, catalog = self.pointed, self.catalog
         self.clear_marks()
+        note = NOTE.fullmatch(text)
+        if note:
+            self.add_note(note[1], previous)
+            return
+        if t in NOTE_CLEAR:
+            self.field.clear()
+            self.display("Note cleared." if self.annotated else "No note to clear.")
+            self.clear_note()
+            return
         replace = re.fullmatch(
             r"(?:replace (?:that|it) with|change (?:that|it) to|make that) (.+)",
             text,
@@ -342,6 +380,7 @@ class Desktop(Capsule):
                 return
             self.field.clear()
             self.until = time.monotonic() + 120
+            self.clear_marks()
             self.watching = Watch(self, self.selected)
             self.watching.updated.connect(self.watch_update)
             self.watching.stopped.connect(self.watch_stopped)
@@ -350,6 +389,7 @@ class Desktop(Capsule):
             return
         if t in controls.CLEAR:
             self.field.clear()
+            self.clear_note()
             self.clear_info()
             return
         guidance = re.fullmatch(
@@ -504,6 +544,43 @@ class Desktop(Capsule):
         self.labels.hide()
         self.marker.hide()
 
+    def clear_note(self):
+        self.annotated = None
+        self.annotation.hide()
+
+    def add_note(self, text, previous):
+        """Pin the user's own words beside the control located just before."""
+        if (
+            previous is None
+            or previous.window != self.selected
+            or previous.expires <= time.time()
+            or self.until <= time.monotonic()
+        ):
+            self.display("Locate a control first, then add a note here.")
+            return
+        # A rejected note keeps both the located control and the draft to correct.
+        self.pointed = previous
+        text = text.strip()
+        if len(text) > 1 and tasks.QUOTES.get(text[0]) == text[-1]:
+            text = text[1:-1].strip()
+        if not text or len(text) > 80 or not text.isprintable():
+            self.display("Keep the note to one line of up to 80 characters.")
+            return
+        if not self.preferences.labels:
+            self.display("On-screen labels are hidden. Show them in Settings to add notes.")
+            return
+        self.field.clear()
+        if not self.annotation.place(previous.item, text):
+            self.clear_note()
+            self.display("This display does not report where the control is. No note was added.")
+            return
+        # The note replaces the pointer; the located control stays the follow-up target.
+        self.annotated = previous.window, previous.item, time.monotonic() + NOTE_SECONDS
+        self.display(
+            f"Note shown for {NOTE_SECONDS} s. Say “Clear note” to remove it.",
+            heading=controls.label(previous.item),
+        )
+
     def revise(self, value):
         if (
             not self.last_write
@@ -568,6 +645,7 @@ class Desktop(Capsule):
         self.watching.deleteLater()
         self.watching = None
         if message:
+            self.selected = self.last_write = None
             self.clear_marks()
             self.display(message)
         self.layout_bar()
@@ -708,9 +786,8 @@ class Desktop(Capsule):
         if self.selected != review.window:
             return
         self.pointed = review
-        pt = badges.logical_point(review.item)
-        if pt is not None and self.preferences.labels:
-            self.marker.show_at(pt.x(), pt.y())
+        if self.preferences.labels:
+            self.marker.reveal(review.item)
         hint = {
             "toggle": "Say “Turn it off” or “Turn it on” to review a change.",
             "type": "Say “Put” followed by your text and “there”.",
@@ -827,6 +904,8 @@ class Desktop(Capsule):
             if continuation:
                 self.checkpoint.save(review)
                 self.resumable = True
+        if self.preferences.labels:
+            self.marker.reveal(review.item)
         self.review = review
         self.following = following
         self.field.setFocus()
@@ -854,20 +933,67 @@ class Desktop(Capsule):
             heading=self.selected["title"],
         )
 
-    def apply_review(self, review):
+    def review_current(self, review):
         if (
             self.preferences.guidance_only
             or self.review is not review
             or self.selected != review.window
+            or not self.info.isVisible()
+            or self.field.text().strip()
+            or self.stop.isDown()
+            or self.back.isDown()
             or not self.isActiveWindow()
             or self.isMinimized()
+            or W.QApplication.activeModalWidget()
+            or W.QApplication.activePopupWidget()
             or self.busy()
         ):
             self.cancel_current()
+            return False
+        if review.expires <= time.time() or self.until <= time.monotonic():
+            self.cancel_current()
+            self.display("Review expired. Choose the window again.")
+            return False
+        return True
+
+    def apply_review(self, review):
+        if not self.review_current(review):
             return
         if self.resumable:
             self.checkpoint.clear()
             self.resumable = False
+        seconds = PACE_SECONDS[self.preferences.pace]
+        if seconds:
+            # Keep the exact action and replace only the final confirmation hint.
+            details = self.note.text().rpartition("\n")[0]
+            self.waiting = review, details, seconds
+            self.back.setText("Stop")
+            self.countdown_tick()
+            self.countdown.start(1000)
+            return
+        self._start_review(review)
+
+    def countdown_tick(self):
+        if not self.waiting:
+            return
+        review, details, seconds = self.waiting
+        if seconds:
+            self.waiting = review, details, seconds - 1
+            self.display(
+                f"{details}\nStarting in {seconds} s. Esc stops.",
+                heading=review.window["title"],
+            )
+            return
+        self.countdown.stop()
+        self.waiting = None
+        self.back.setText("Dismiss")
+        if self.review_current(review):
+            self._start_review(review)
+
+    def _start_review(self, review):
+        # A change can move controls, so a pinned position is no longer trusted.
+        self.clear_note()
+        self.marker.hide()
         self.review = None
         following, self.following = self.following, ""
         self.until = time.monotonic() + 120

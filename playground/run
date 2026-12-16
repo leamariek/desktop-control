@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# The ink on a Linux desktop of its own, in a window: playground/run [1x|2x] [light|dark]     default: 2x light
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+scale=2 dark=()
+for word in "$@"; do case $word in 1x) scale=1 ;; 2x) scale=2 ;; dark) dark=(--dark) ;; light) dark=() ;; esac; done
+python=${DESKTOP_CONTROL_CACHE:-$HOME/.cache/desktop-control}/venv/bin/python
+[ -x "$python" ] || { echo "Run playground/setup first."; exit 1; }
+exec "$python" "$here/live.py" --scale "$scale" "${dark[@]}"

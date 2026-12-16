@@ -4,7 +4,7 @@ import atexit, sys, os, json, time, re, threading
 from pathlib import Path
 
 from . import speech
-from .worker import Worker
+from .worker import Worker, validate_reply
 from hashlib import sha256
 
 d = Path(__file__).resolve().parent
@@ -46,7 +46,7 @@ def request(req, cancel=None, only=None):
         pcm=payload,
         cancel=cancel,
     )
-    return json.loads(raw.decode("utf-8-sig"))
+    return validate_reply(json.loads(raw.decode("utf-8-sig")))
 
 
 def safe_name(t):

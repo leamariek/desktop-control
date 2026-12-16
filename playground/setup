@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Fetch what the playground needs into ~/.cache/desktop-control. Installs nothing system-wide, needs no root.
+# Debian and Ubuntu. Expects: uv, Xephyr, LibreOffice, Google Chrome, bubblewrap, dbus-daemon.
+set -euo pipefail
+cache=${DESKTOP_CONTROL_CACHE:-$HOME/.cache/desktop-control}
+missing=()
+for tool in uv Xephyr libreoffice google-chrome bwrap dbus-daemon apt-get dpkg-deb; do
+  command -v "$tool" >/dev/null || missing+=("$tool")
+done
+if [ ${#missing[@]} -gt 0 ]; then echo "Please install first: ${missing[*]}"; exit 1; fi
+mkdir -p "$cache/xfce" "$cache/debs"
+[ -x "$cache/venv/bin/python" ] || uv venv -q --python 3.12 "$cache/venv"
+VIRTUAL_ENV=$cache/venv uv pip install -q PySide6-Essentials numpy python-xlib
+cd "$cache/debs"
+wanted="xfwm4 xfdesktop4 xfdesktop4-data xfce4-panel xfce4-settings xfce4-helpers xfconf libxfconf-0-3 \
+ greybird-gtk-theme gtk2-engines-murrine elementary-xfce-icon-theme adwaita-icon-theme libgarcon-common \
+ libgarcon-1-0 libgarcon-gtk3-1-0 libxklavier16 libxpresent1 libxcb-cursor0"
+for package in $wanted; do
+  ls "${package}"_*.deb >/dev/null 2>&1 || apt-get download "$package" >/dev/null 2>&1 || true   # names differ between releases
+done
+for file in *.deb; do dpkg-deb -x "$file" "$cache/xfce"; done
+[ -x "$cache/xfce/usr/bin/xfwm4" ] || { echo "xfwm4 could not be fetched from your package sources."; exit 1; }
+echo "Ready: playground/run"

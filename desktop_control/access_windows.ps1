@@ -11,6 +11,18 @@ $S=[System.Windows.Automation.ScrollPattern]
 $all=[System.Windows.Automation.Condition]::TrueCondition
 function Key($obj) {return ($obj.GetRuntimeId() -join '-')}
 function Eligible($obj) {return ($obj.Current.IsEnabled -and !$obj.Current.IsOffscreen -and !$obj.Current.IsPassword)}
+function Has-Modal($top, $processId) {
+ $modal=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.WindowPattern]::IsModalProperty,$true)
+ $visible=[System.Windows.Automation.PropertyCondition]::new($A::IsOffscreenProperty,$false)
+ $owner=[System.Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty,[int]$processId)
+ $filter=[System.Windows.Automation.AndCondition]::new($owner,$modal,$visible)
+ return ($null -ne $A::RootElement.FindFirst($T::Children,$filter) -or $null -ne $top.FindFirst($T::Descendants,$filter))
+}
+function Assert-CurrentTarget {
+ if((Has-Modal $top $req.window.pid) -or !(Eligible $top) -or !(Eligible $control) -or
+    $top.Current.Name -cne $req.window.title -or $control.Current.Name -cne $req.item.name -or
+    (Key $control) -cne $req.item.id -or [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge ($req.expires*1000)){throw 'Changed'}
+}
 function Invoke-DesktopRequest($req) {
 if($req.op -notin @('windows','inspect','apply')){throw 'Invalid operation'}
 $wins=@()
@@ -28,7 +40,7 @@ foreach ($el in $A::RootElement.FindAll($T::Children,$all)){
  }catch{continue}
 }
 if($req.op -eq 'windows'){return @{windows=$wins}}
-if(!$top){throw 'No match'}
+if(!$top){return @{error='target'}}
 $items=@()
 $control=$null
 foreach($node in $top.FindAll($T::Descendants,$all)){
@@ -65,34 +77,37 @@ foreach($node in $top.FindAll($T::Descendants,$all)){
   }
  }catch{continue}
 }
-if($req.op -eq 'inspect'){return @{items=$items}}
+if($req.op -eq 'inspect'){
+ if(Has-Modal $top $req.window.pid){return @{error='target'}}
+ return @{items=$items}
+}
 if(!$control -or !(Eligible $control) -or !(Eligible $top) -or $top.Current.Name -cne $req.window.title -or $control.Current.Name -cne $req.item.name){throw 'Changed'}
 if((Get-FileHash -LiteralPath $req.file -Algorithm SHA256).Hash -ne $req.digest -or [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -gt ($req.expires*1000)){throw 'Expired'}
 $ok=$false
 switch ($req.item.kind) {
  'type' {
    if(!$control -or $pattern.Current.IsReadOnly -or ![string]::Equals($pattern.Current.Value,[string]$req.expected,[StringComparison]::Ordinal)){throw 'Changed text'}
-   $pattern.SetValue([string]$req.text)
+   Assert-CurrentTarget; $pattern.SetValue([string]$req.text)
    $ok=[string]::Equals($pattern.Current.Value,[string]$req.text,[StringComparison]::Ordinal)
  }
  'tab' {
    if($req.item.method -eq 'select'){
-     if(!$pattern.Current.IsSelected){$pattern.Select()}
+     if(!$pattern.Current.IsSelected){Assert-CurrentTarget; $pattern.Select()}
      $ok=$pattern.Current.IsSelected
    }else{
      $parent=[System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($control)
      if($parent.Current.ControlType.ProgrammaticName -ne 'ControlType.Tab'){throw 'Parent changed'}
-     $pattern.Invoke()
+     Assert-CurrentTarget; $pattern.Invoke()
      Start-Sleep -Milliseconds 180
      $ok=($parent.Current.Name -ceq $req.item.name)
    }
  }
- 'click' {$pattern.Invoke()}
+ 'click' {Assert-CurrentTarget; $pattern.Invoke()}
  'toggle' {
    $before=[int]$pattern.Current.ToggleState
    if($before -notin @(0,1) -or $before -ne [int]$req.item.checked){throw 'Setting changed'}
    $desired=[int]($req.direction -eq 1)
-   if($desired -ne $before){$pattern.Toggle()}
+   if($desired -ne $before){Assert-CurrentTarget; $pattern.Toggle()}
    $ok=([int]$pattern.Current.ToggleState -eq $desired)
  }
  'scroll' {
@@ -102,12 +117,12 @@ switch ($req.item.kind) {
     if($prev -ne $c.Value){throw 'Moved'}
     $dest=[Math]::Min([double]$c.Maximum,[Math]::Max([double]$c.Minimum,($c.Value+$req.direction*[Math]::Max([double]1,$c.LargeChange))))
     if($dest -eq $prev){throw 'Limit'}
-    $pattern.SetValue($dest)
+    Assert-CurrentTarget; $pattern.SetValue($dest)
     $ok=(($pattern.Current.Value-$prev)*$req.direction -gt 0)
    }else{
     if($prev -ne $pattern.Current.VerticalScrollPercent){throw 'Moved'}
     $amount=if($req.direction -gt 0){'SmallIncrement'}else{'SmallDecrement'}
-    $pattern.Scroll('NoAmount',$amount)
+    Assert-CurrentTarget; $pattern.Scroll('NoAmount',$amount)
     $ok=(($pattern.Current.VerticalScrollPercent-$prev)*$req.direction -gt 0)
    }
  }

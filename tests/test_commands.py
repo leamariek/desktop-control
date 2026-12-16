@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PyQt5 import QtWidgets
+from PyQt5 import QtCore, QtWidgets
 from PyQt5.QtTest import QTest
 from desktop_control import access, control, tasks
 
@@ -352,6 +352,91 @@ class Commands(unittest.TestCase):
         self.bar.activateWindow()
         QTest.qWait(30)
         self.send("")
+
+    def begin_countdown(self, pace="balanced"):
+        p = self.bar
+        p.preferences = control.Preferences(pace=pace)
+        self.send("In Garden notes, type in Note: Tulips")
+        p.activateWindow()
+        self.app.processEvents()
+        review = p.review
+        p.act.click()
+        self.assertTrue(p.busy())
+        self.assertTrue(p.countdown.isActive())
+        self.assertTrue(p.stop.isVisible())
+        self.assertFalse(p.act.isVisible())
+        self.assertIn("Tulips", p.note.text())
+        return review
+
+    def test_pace_delays_exactly_one_reviewed_action(self):
+        p = self.bar
+        for pace, delay in (("balanced", 1), ("deliberate", 3)):
+            with (
+                self.subTest(pace=pace),
+                patch.object(
+                    access, "request", return_value={"result": "verified"}
+                ) as native,
+            ):
+                review = self.begin_countdown(pace)
+                self.assertEqual(p.countdown.interval(), 1000)
+                for remaining in range(delay, 0, -1):
+                    self.assertIn(f"Starting in {remaining} s", p.note.text())
+                    native.assert_not_called()
+                    p.countdown.timeout.emit()
+                self.wait()
+                p.countdown.timeout.emit()
+                self.assertTrue(review.used)
+                self.assertFalse(p.countdown.isActive())
+                self.assertEqual(native.call_count, 1)
+                self.assertEqual(native.call_args.args[0]["text"], "Tulips")
+                self.assertIn("Text verified", p.note.text())
+
+    def test_countdown_interruptions_never_dispatch(self):
+        p = self.bar
+        for reason, interrupt in (
+            ("stop", p.stop.click),
+            ("dismiss", p.back.click),
+            ("escape", lambda: QTest.keyClick(p.field, QtCore.Qt.Key_Escape)),
+            ("focus", lambda: p.focus_changed(QtCore.Qt.ApplicationInactive)),
+            ("edit", lambda: QTest.keyClicks(p.field, "New draft")),
+        ):
+            with (
+                self.subTest(reason=reason),
+                patch.object(access.Review, "execute") as execute,
+            ):
+                review = self.begin_countdown()
+                interrupt()
+                self.assertFalse(p.countdown.isActive())
+                self.assertFalse(p.busy())
+                self.assertIsNone(p.review)
+                p.countdown.timeout.emit()
+                p.apply_review(review)
+                execute.assert_not_called()
+                self.assertFalse(p.busy())
+                if reason == "edit":
+                    self.assertEqual(p.field.text(), "New draft")
+
+    def test_countdown_rechecks_before_dispatch(self):
+        p = self.bar
+        for reason in ("selection", "expiry", "target", "focus", "guidance"):
+            with (
+                self.subTest(reason=reason),
+                patch.object(access.Review, "execute") as execute,
+            ):
+                review = self.begin_countdown()
+                if reason == "selection":
+                    p.until = 0
+                elif reason == "expiry":
+                    review.expires = 0
+                elif reason == "target":
+                    p.selected = dict(self.target, pid=10)
+                elif reason == "guidance":
+                    p.preferences = control.Preferences(guidance_only=True)
+                with patch.object(p, "isActiveWindow", return_value=reason != "focus"):
+                    p.countdown.timeout.emit()
+                self.wait()
+                self.assertIsNone(p.review)
+                execute.assert_not_called()
 
     def test_redirect_after_verified_write(self):
         self.items.append(

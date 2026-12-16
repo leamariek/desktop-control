@@ -1,100 +1,101 @@
-# desktop-control
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
+    <img src="docs/images/hero-light.png" alt="Desktop Control. Say it once. Claude, Codex or Grok does it on your desktop." width="100%">
+  </picture>
+</p>
 
-A local command bar for Windows and Linux. Choose a window, ask where a control is, and review any change before it runs. Type or use an offline English speech model.
+<p align="center">
+  <b>An open source cursor for your AI.</b><br>
+  Say what you want. A drop of ink falls from the edge of your screen and does it in your real apps, while you watch, interrupt and redirect.
+</p>
 
-**[Download 0.2.0.dev8](https://github.com/leamariek/desktop-control/releases/tag/v0.2.0.dev8)** · [Supported workflows and limits](#what-works) · [Roadmap and engineering guidelines](ROADMAP.md)
+<p align="center">
+  <a href="#try-it">Try it</a> &nbsp;·&nbsp; <a href="#how-it-works">How it works</a> &nbsp;·&nbsp; <a href="docs/design.md">Design</a> &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
-## Install the development preview
+![A drop of ink falls and becomes the full stop of "Say it once."](docs/images/drop.gif)
 
-Use Python 3.11 or newer with a graphical desktop. Download the **three attached assets** from the release into the same folder. Keep the wheel and manifest beside the named ZIP, then extract the named ZIP to get the launchers and installer. GitHub's automatic source archives have different checksums.
+## Bring your own AI
 
-Run the commands from the extracted `desktop-control` folder. Replace the example path with the folder containing the three original downloads.
+Use the subscription you already pay for. No API key, no extra bill, no server of ours in between.
 
-| Platform | Install | Launch |
-| --- | --- | --- |
-| Windows | `py -3 tools/stage.py install "C:\Downloads\candidate"` | Open `Start.cmd` |
-| Linux | `python3 tools/stage.py install "$HOME/Downloads/candidate"` | `bash start.sh` |
+![Settings with Claude, Codex and Grok](docs/images/connect.png)
 
-The installer creates an isolated environment and verifies it before switching builds. It installs Python dependencies from the package index by default. Use `--wheelhouse <folder>` for a local dependency cache. Add `--voice` for the optional recognizer or use the [Windows WSL option](#voice). Choose these options at first installation of each build.
+## It works where you work
 
-Run `python tools/stage.py status` to see the selected commit, package path and speech setup. Substitute `py -3` or `python3` as appropriate. To return to a previous installation, quit the bar and run `python tools/stage.py rollback`. Existing shortcuts and login settings stay unchanged.
+Ask a question about a spreadsheet. It opens the file, searches it, and underlines the answer.
 
-### Platform requirements
+![The ink underlines a margin of 42.0% and notes: two points below Q2](docs/images/find.png)
 
-- **Windows** uses UI Automation through Windows PowerShell in a local console session. Global shortcuts depend on availability.
-- **Linux** uses AT-SPI through the session accessibility bus. The system interpreter at `/usr/bin/python3` needs the `dbus` module, provided by `python3-dbus` on Ubuntu. Apps must expose accessible controls.
-- On minimal Ubuntu or WSLg installations, Qt's XCB plugin may require `libxcb-icccm4`, `libxcb-image0`, `libxcb-keysyms1`, `libxcb-render-util0`, `libxcb-util1` and `libxcb-xinerama0`. Live voice may also require `libpulse-mainloop-glib0`. The installer accepts a local directory for these libraries via `--qt-libs`.
+Ask for a forecast. It types real formulas into real cells, and the chart follows.
 
-## First task
+![Forecast column filled in, with a new bar in the chart](docs/images/forecast.png)
 
-Try this in a disposable window. Substitute the names of controls that actually appear in your app.
+Ask for a reply. It writes it in your mail.
 
-1. Select **Choose window** and ask **What can I do here?** Select a row or say **Show two** to locate a control.
-2. Ask **Where do I write the note?** If the app exposes an empty Note field, the bar identifies it.
-3. Enter **Put "Tulips" there, then open Settings.** Confirm the text and destination. The bar reads back the value before offering the next action.
-4. Enter **Actually, open Preview instead.** Check the new tab name and confirm. The verified write stays in place.
+![The ink types a reply in a mail window](docs/images/answer.png)
 
-To stop, press **Esc** in the bar or use **Stop**. During the second review, stopping preserves a short-lived navigation checkpoint. Within two minutes, choose the same window and type **Resume**. Review the remaining navigation again. The checkpoint can be used once and cannot replay the write.
+## One drop, every form
 
-## What works
+There is no chat window, no floating panel and no icon set. There is one drop of ink, and it is always where the attention is.
 
-| Goal | Example | Behavior |
-| --- | --- | --- |
-| Select an app | `Use Garden notes` | Exact window title, including punctuation. Duplicate names open a picker. |
-| Find a control | `Where is the Settings tab?` then `Open it` | Locates the tab and offers a review. |
-| Inspect changes | `Watch this window` | Tracks eligible controls and layout changes for up to a minute without capturing pixels. Typing, focus loss or Stop ends the watch. |
-| Write or revise | `Type in Note: "Tulips"`, then `Replace that with "Roses"` | The first write requires an empty field. Revision checks the original window, control and exact value. |
-| Undo a write | `Undo that` | Reviews a one-step undo of the most recent verified text edit in this window. |
-| Change a display setting | `Where do I turn on dark mode?` then `Turn it on` | Checks the current and requested states. Supported checkboxes are Dark mode, Show grid, Wrap text, Line numbers and Show ruler. |
-| Navigate | `Open the Settings tab and scroll down` | Reviews each step separately. A button request such as `Click Next` may require visual verification. |
-| Switch windows | `In Garden notes, type in Note: "Tulips" then in Presentation, open Preview` | After the first edit, select Continue to inspect the second window. Only tab selection or scrolling can follow. No text transfers between windows. |
+![Rest, listen, let go, point, write, draw, tell, think](docs/images/forms.png)
 
-Use quotes when literal text contains instructions. Reviews expire after 30 seconds. An idle selection and the last verified edit expire after two minutes. Stop or switching windows clears the edit history. Inspect the destination before retrying any interrupted or unverified action.
+- **Touch the mouse** and it steps aside. Rest, and it goes on.
+- **Speak again** and a second drop falls and joins the first.
+- **Esc twice** and everything runs back to the edge.
 
-The current preview supports bounded commands and up to two steps. Control availability varies by app. It cannot reason about arbitrary desktop video or automatically recover an unverified action.
+## Try it
 
-## Shortcuts
+Feel the ink in a private Linux desktop with real applications. No root, nothing installed system-wide, no AI needed: the task is a fixed one.
 
-| Shortcut | Action |
+```bash
+git clone https://github.com/leamariek/desktop-control && cd desktop-control
+playground/setup
+playground/run          # or: playground/run dark
+```
+
+Click into the window, press **Ctrl+Space**, and stay silent or type. Needs Debian or Ubuntu with `uv`, Xephyr, LibreOffice, Chrome and bubblewrap.
+
+Run the engine with your own Claude subscription on 30 desktop tasks, each checked independently of the AI:
+
+```bash
+python3 -m suite --env                                        # what is found on this machine
+python3 -m suite --run --agent "python3 -m suite.agent"
+```
+
+## Where it stands
+
+| Works today | Being built now |
 | --- | --- |
-| Ctrl+Space | Summon the bar or minimize it when idle. Global on Windows if available, app-local on Linux. |
-| Ctrl+Shift+Space | Alternate Windows shortcut when available |
-| Ctrl+Shift+W | Choose a window |
-| Ctrl+G | Open Desktop Guide |
-| Ctrl+, | Open settings |
-| Ctrl+Shift+D | Start or mute live voice |
-| Ctrl+D | Dictate one clip for transcript review |
-| Esc | Stop the current operation in the bar or guide |
-| Ctrl+Q | Quit from the bar |
+| The ink: every form above, light and dark, 1x and 2x | Ink and engine in one app |
+| The engine on X11 with Claude: sees the screen, clicks, types, stops, makes way for you | Codex and Grok |
+| 30 tasks with independent checks | Voice in the new interface |
+| | Wayland, then Windows |
 
-On Windows, summon the bar from another app and select **Use this window** within 30 seconds. The bar checks the process and window handle before inspection. If the shortcut is in use, choose an available key in Settings and restart.
+The earlier command bar for Windows and Linux stays available as [0.2.0.dev8](https://github.com/leamariek/desktop-control/releases/tag/v0.2.0.dev8), with [its guide](docs/command-bar.md).
 
-## Voice
+## How it works
 
-Choose a window and click the microphone. Wait for **Listening**. Interim captions never execute actions. A completed phrase can locate a control or open a review. Use Enter or Confirm to approve changes. Speaking again during review replaces the proposal. Typing, focus loss, minimizing or Esc ends live voice.
+```mermaid
+flowchart LR
+  You([You speak or type]) --> Ink
+  Ink <--> Engine
+  Engine -- "fresh frame + controls" --> AI["Your AI, signed in with your subscription"]
+  AI -- "actions, streamed one line at a time" --> Engine
+  Engine -- "pointer and keys" --> Apps[Your real apps]
+  Apps -- "what changed" --> Engine
+```
 
-Live voice uses Qt's default 16 kHz mono input. The default silence timeout is ten seconds. Settings offers five, ten or twenty seconds. Continuous utterances longer than fifteen seconds are rejected.
+| Part | Where |
+| --- | --- |
+| The ink: shapes, motion, sound | [`desktop_control/ink`](desktop_control/ink) |
+| The engine: see, decide, act, look again | [`desktop_control/core`](desktop_control/core), contract in [docs/core.md](docs/core.md) |
+| The tasks and their checks | [`suite`](suite) |
 
-- **Local model** — Install the voice extra. Set `DESKTOP_CONTROL_SPEECH_MODEL` to a local faster-whisper English model directory, or use an existing cached `faster-whisper-small.en` model. Weights are never downloaded automatically. Set `DESKTOP_CONTROL_SPEECH_PYTHON` to use another trusted interpreter.
-- **Windows with WSL** — Install with `--wsl-voice <distribution> <absolute-linux-python>` or set both `DESKTOP_CONTROL_WSL_DISTRO` and `DESKTOP_CONTROL_WSL_PYTHON`. The worker uses the chosen local distribution's speech environment and cached model. Both live voice and Ctrl+D use this worker. Samples travel over a local pipe.
-- **Single-clip dictation** — Ctrl+D captures up to five seconds and leaves the transcript for review. Outside the WSL bridge, this uses FFmpeg. For native Windows dictation set `DESKTOP_CONTROL_MICROPHONE` to the exact DirectShow input name. Linux uses PulseAudio or ALSA.
+Each action runs the moment its line arrives, so the first click does not wait for the full answer.
 
-In diagnostics, `live_voice` reports the configured worker and audio library. `native_ffmpeg_speech` describes a separate path. Diagnostics never open the microphone.
+## License
 
-## Guidance and privacy
-
-**Guidance only** in Settings blocks desktop changes, including experimental pointer actions. Use this mode to explore an unfamiliar app. For numbered guidance, ask **Show controls**, **More controls** or **Clear marks**. On-screen numbers require a supported single display.
-
-**Desktop Guide → Inspect screen** lets you capture the bar or primary display on request. Freeze a preview to search for text. A unique OCR match is guidance only. Windows can use its installed OCR language. Linux supports Tesseract with English data via `DESKTOP_CONTROL_TESSERACT` or a trusted Tesseract 5 installation via `--ocr-prefix` on Linux x86-64.
-
-**Guide me to the preferences** uses control names and local synonyms. To enable additional semantic matching, set `DESKTOP_CONTROL_LOCAL_GUIDE=1` with an existing local Ollama `nomic-embed-text:latest` model. When a fallback is needed, an explicit **Guide me** or **Help me find** request sends the question and up to 32 eligible control labels and roles to `127.0.0.1:11434`. Labels may contain private information. Only enable this with a trusted local service. Suggestions never authorize actions.
-
-Capture starts off. Audio and preview frames stay in memory. A recovery checkpoint contains a target fingerprint, direction and expiration. The app has no hosted service, account, analytics or remote-control endpoint. Phone conversations and photo sharing belong in your chat app.
-
-Use trusted, reversible controls. Avoid terminals, passwords, sensitive documents, payments and submission controls. Providers can mislabel controls and apps may react to edits immediately. Leave experimental `--native-input` off for ordinary use. Raw pointer input is disabled under WSL and Wayland.
-
-## Development
-
-For source development, use a dedicated Python environment. From the checkout run `python -m pip install .` and `python -m desktop_control`. Use `python -m pip install ".[voice]"` for optional speech packages. A direct source run reports development status.
-
-See [engineering and release guidance](ROADMAP.md) for focused checks, building from a clean commit, and the current limitations.
+[MIT](LICENSE). Inter is licensed under the [SIL Open Font License](desktop_control/ink/fonts/OFL.txt).

@@ -16,3 +16,25 @@ dist/
 .cache/
 .ruff_cache/
 .pytest_cache/
+
+# Local developer hooks and machine-specific client settings
+/.githooks/
+/.claude/hooks/
+/.claude/settings.json
+/.claude/settings.local.json
+/.codex/hooks.json
+/.codex/hooks/
+
+# Films, posts and internal papers: kept on this machine, never published
+*.mkv
+*.webm
+*.mov
+playground/films/
+!docs/images/*.png
+/demo/
+/social/
+/playground/film.py
+/docs/decisions/
+/docs/PLAN.md
+/docs/INTERACTION.md
+/docs/PARITY.md

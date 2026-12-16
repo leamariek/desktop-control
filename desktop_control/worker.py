@@ -15,6 +15,18 @@ def check(cancel, deadline):
         raise TimeoutError("Accessibility timeout.")
 
 
+class TargetUnavailable(RuntimeError):
+    """The original window could not be uniquely verified."""
+
+
+def validate_reply(result):
+    if isinstance(result, dict) and result.get("error") == "target":
+        raise TargetUnavailable("Window unavailable.")
+    if not isinstance(result, dict) or result.get("error"):
+        raise RuntimeError("Could not verify the selected control.")
+    return result
+
+
 class Worker:
     """Reuse the interpreter only. Never cache controls, replies or permissions."""
 
@@ -54,9 +66,7 @@ class Worker:
         if not line.endswith(b"\n"):
             raise RuntimeError("Incomplete accessibility result.")
         result = json.loads(line.decode("utf-8-sig"))
-        if not isinstance(result, dict) or result.get("error"):
-            raise RuntimeError("Could not verify the selected control.")
-        return result
+        return validate_reply(result)
 
     def call(self, command, payload, cancel=None, timeout=9):
         deadline = time.monotonic() + timeout

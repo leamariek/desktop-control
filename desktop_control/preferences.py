@@ -12,10 +12,19 @@ from . import __version__
 from .glass import Choice
 
 
+PACE_SECONDS = {"deliberate": 3, "balanced": 1, "fast": 0}
+
 OPTIONS = {
     "guidance_only": (
         "Changes",
         (("Review each action", False), ("Guidance only", True)),
+    ),
+    "pace": (
+        "Action pace",
+        tuple(
+            (f"{name.title()} · {seconds} s" if seconds else "Fast · Immediate", name)
+            for name, seconds in PACE_SECONDS.items()
+        ),
     ),
     "shortcut": (
         "Summon shortcut",
@@ -34,6 +43,7 @@ class Preferences:
     silence: int = 10
     labels: bool = True
     opacity: bool = False
+    pace: str = "fast"
 
     @classmethod
     def load(cls, path):
@@ -92,6 +102,7 @@ class PreferencesDialog(W.QDialog):
         layout = W.QGridLayout(card)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
+        layout.setColumnStretch(1, 1)
         title = W.QLabel("Settings")
         title.setObjectName("heading")
         layout.addWidget(title, 0, 0)
@@ -99,9 +110,13 @@ class PreferencesDialog(W.QDialog):
         version.setObjectName("caption")
         layout.addWidget(version, 0, 1, Q.Qt.AlignRight)
         self.fields = {}
+        screen = parent.geometry_available()
         for index, (key, (name, values)) in enumerate(OPTIONS.items(), 1):
             label = W.QLabel(name)
+            label.setWordWrap(screen.width() < 350)
             field = self.fields[key] = Choice()
+            layout.addWidget(field, index, 1)
+            field.ensurePolished()
             field.setAccessibleName(name)
             label.setBuddy(field)
             for text, value in values:
@@ -109,13 +124,16 @@ class PreferencesDialog(W.QDialog):
                 if value == getattr(settings, key):
                     field.setCurrentIndex(len(field.items) - 1)
             layout.addWidget(label, index, 0)
-            layout.addWidget(field, index, 1)
+        self.fields["guidance_only"].setToolTip(
+            "Guidance only blocks desktop input, including manual pointer actions."
+        )
         help_text = W.QLabel(
-            "Shortcut changes apply on restart. Guidance only blocks desktop input, including manual pointer actions."
+            "Pace sets the delay after confirmation in the bar. "
+            "Shortcut changes apply on restart."
         )
         help_text.setWordWrap(True)
         help_text.setObjectName("caption")
-        layout.addWidget(help_text, 6, 0, 1, 2)
+        layout.addWidget(help_text, len(OPTIONS) + 1, 0, 1, 2)
         buttons = W.QHBoxLayout()
         buttons.addStretch()
         cancel = W.QPushButton("Cancel")
@@ -125,12 +143,12 @@ class PreferencesDialog(W.QDialog):
         apply.setObjectName("apply")
         apply.clicked.connect(self.accept)
         buttons.addWidget(apply)
-        layout.addLayout(buttons, 7, 0, 1, 2)
-        if parent.geometry_available().height() < 410:
-            layout.setContentsMargins(12, 7, 12, 7)
-            layout.setSpacing(5)
+        layout.addLayout(buttons, len(OPTIONS) + 2, 0, 1, 2)
+        if screen.height() < 420 or screen.width() < 400:
+            layout.setContentsMargins(9, 5, 9, 5)
+            layout.setSpacing(2 if screen.height() < 330 else 5)
             help_text.setText("Shortcut changes apply on restart.")
-        self.setFixedWidth(min(422, parent.geometry_available().width() - 4))
+        self.setFixedWidth(min(422, screen.width() - 4))
 
     def values(self):
         return Preferences(**{k: v.currentData() for k, v in self.fields.items()})

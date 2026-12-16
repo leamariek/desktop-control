@@ -30,6 +30,9 @@ CLEAR = {
     "hide numbers",
     "hide labels",
     "clear highlights",
+    "clear the pointer",
+    "clear pointer",
+    "hide the pointer",
     "clear the screen",
     "clear marks",
 }

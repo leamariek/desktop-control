@@ -6,6 +6,10 @@ from hashlib import sha256
 
 A = "org.a11y.atspi."
 P = "org.freedesktop.DBus.Properties"
+ROOT = "/org/a11y/atspi/accessible/root"
+# AT-SPI state bits.
+MODAL, SELECTED, SHOWING = 1 << 16, 1 << 23, 1 << 25
+LIMIT = 420
 
 
 def run(req):
@@ -30,8 +34,9 @@ def run(req):
     def name(o):
         return str(prop(o, "Accessible", "Name"))
 
-    def active(o):
-        state = int(acc(o).GetState(timeout=0.6)[0])
+    def active(o, state=None):
+        if state is None:
+            state = int(acc(o).GetState(timeout=0.6)[0])
         return all(state & (1 << n) for n in (8, 25, 30))
 
     def targets():
@@ -78,7 +83,40 @@ def run(req):
 
     if req["op"] == "windows":
         return dict(windows=[x for x, _ in targets()])
-    [(window, top)] = [(x, o) for x, o in targets() if x == req["window"]]
+    matches = [(x, o) for x, o in targets() if x == req["window"]]
+    if len(matches) != 1:
+        return {"error": "target"}
+    [(window, top)] = matches
+
+    def modal(ref):
+        state = int(acc(get(ref)).GetState(timeout=0.6)[0])
+        return state & SHOWING and state & MODAL, state
+
+    def modal_open():
+        # GTK can leave the original frame enabled underneath a file chooser.
+        app = get((window["bus"], ROOT))
+        for child in acc(app).GetChildren(timeout=0.6):
+            if child[0] == window["bus"] and modal(child)[0]:
+                return True
+        # In-window dialogs (libadwaita, web content) nest inside the frame.
+        todo = list(acc(top).GetChildren(timeout=0.6))
+        seen = set()
+        while todo:
+            ref = todo.pop()
+            if ref[0] != window["bus"] or ref[1] in seen:
+                continue
+            seen.add(ref[1])
+            if len(seen) > 2 * LIMIT:
+                raise ValueError
+            found, state = modal(ref)
+            if found:
+                return True
+            if state & SHOWING:
+                todo.extend(acc(get(ref)).GetChildren(timeout=0.6))
+        return False
+
+    def window_current():
+        return active(top) and name(top) == window["title"] and not modal_open()
 
     def matches_text(obj, path):
         expected = req.get("expected", "")
@@ -98,6 +136,17 @@ def run(req):
             return None
         return bool(int(state[0]) & 16)
 
+    def guard_action(ready=lambda: True):
+        # Provider calls can block or open a dialog after the initial inspection.
+        # The slow window checks run first; the target's own precondition runs
+        # last so a user edit during the modal scan is not overwritten.
+        if not window_current() or not active(o) or name(o) != item["name"]:
+            raise ValueError
+        result = ready()
+        if not result or time.time() >= req["expires"]:
+            raise ValueError
+        return result
+
     def observe():
         todo = list(acc(top).GetChildren())
         seen = set()
@@ -106,10 +155,13 @@ def run(req):
             if ref[0] != window["bus"] or ref[1] in seen:
                 continue
             seen.add(ref[1])
-            if len(seen) > 420:
+            if len(seen) > LIMIT:
                 raise ValueError
             o = get(ref)
-            if not active(o):
+            state = int(acc(o).GetState(timeout=0.6)[0])
+            if state & MODAL and state & SHOWING:
+                raise ValueError
+            if not active(o, state):
                 continue
             a = acc(o)
             role = str(a.GetRoleName())
@@ -132,6 +184,9 @@ def run(req):
                         )
                         position = f"{int(x + w // 2)},{int(y + h // 2)}"
             elif role == "page tab" and "Component" in caps:
+                # GTK notebooks expose the editor beneath the selected page.
+                if int(a.GetState()[0]) & SELECTED:
+                    todo.extend(a.GetChildren())
                 kind = "tab"
                 x, y, w, h = dbus.Interface(o, A + "Component").GetExtents(
                     dbus.UInt32(0)
@@ -173,39 +228,63 @@ def run(req):
                 )
 
     items = list(observe())
+    # The title or a dialog can change while the scan waits on the provider.
+    if not window_current():
+        return {"error": "target"}
     if req["op"] == "inspect":
         return dict(items=[x for x, _ in items])
     [(item, o)] = [(x, ob) for x, ob in items if x == req["item"]]
-    if (
-        not active(top)
-        or name(top) != window["title"]
-        or not active(o)
-        or name(o) != item["name"]
-    ):
-        raise ValueError
     if (
         time.time() > req["expires"]
         or sha256(Path(req["file"]).read_bytes()).hexdigest() != req["digest"]
     ):
         raise ValueError
     if item["kind"] == "type":
-        if not matches_text(o, item["id"]):
-            raise ValueError
-        if not dbus.Interface(o, A + "EditableText").SetTextContents(req["text"]):
-            raise ValueError
-        ok = dbus.Interface(o, A + "Text").GetText(0, -1) == req["text"]
+        editor = dbus.Interface(o, A + "EditableText")
+        reader = dbus.Interface(o, A + "Text")
+        expected, desired = req.get("expected", ""), req["text"]
+        # Insert directly into the reviewed field. Never fall back to paste,
+        # a staging file or replacing the entire field on a failed insert.
+        def unchanged():
+            return int(prop(o, "Text", "CharacterCount")) == len(expected) and (
+                not expected or reader.GetText(0, -1) == expected
+            )
+
+        prefix = 0
+        while prefix < min(len(expected), len(desired)) and expected[prefix] == desired[prefix]:
+            prefix += 1
+        if prefix < len(expected):
+            guard_action(unchanged)
+            if not editor.DeleteText(prefix, len(expected)):
+                raise ValueError
+            expected = expected[:prefix]
+        for char in desired[prefix:]:
+            started = time.monotonic()
+            guard_action(unchanged)
+            if not editor.InsertText(len(expected), char, len(char.encode("utf-8"))):
+                raise ValueError
+            expected += char
+            if len(expected) < len(desired):
+                time.sleep(max(0, 0.03 - (time.monotonic() - started)))
+        ok = unchanged()
     elif item["kind"] == "tab":
-        ref = prop(o, "Accessible", "Parent")
-        if ref[0] != window["bus"]:
-            raise ValueError
-        parent = get(ref)
-        i = acc(o).GetIndexInParent()
-        if acc(parent).GetChildAtIndex(i)[1] != item["id"]:
-            raise ValueError
-        select = dbus.Interface(parent, A + "Selection")
+        def slot():
+            # Address the reviewed tab by its current index, never a cached one.
+            ref = prop(o, "Accessible", "Parent")
+            if ref[0] != window["bus"]:
+                raise ValueError
+            parent = get(ref)
+            i = int(acc(o).GetIndexInParent())
+            if acc(parent).GetChildAtIndex(i)[1] != item["id"]:
+                raise ValueError
+            return dbus.Interface(parent, A + "Selection"), i
+
+        select, i = slot()
         if not select.IsChildSelected(i):
+            select, i = guard_action(slot)
             select.SelectChild(i)
-        ok = bool(select.IsChildSelected(i))
+        # Read the selection back from the tab itself; its index may move again.
+        ok = bool(int(acc(o).GetState()[0]) & SELECTED)
     elif item["kind"] == "toggle":
         desired = req["direction"] == 1
         if checked(o) is not item["checked"]:
@@ -214,6 +293,7 @@ def run(req):
             action = dbus.Interface(o, A + "Action")
             if str(action.GetName(0)).casefold() not in ("toggle", "click", "activate"):
                 raise ValueError
+            guard_action(lambda: checked(o) is item["checked"])
             if not action.DoAction(0):
                 raise ValueError
         ok = checked(o) is desired
@@ -226,6 +306,7 @@ def run(req):
         new = max(low, min(high, prev + req["direction"] * max(1, (high - low) / 10)))
         if new == prev:
             raise ValueError
+        guard_action(lambda: v("CurrentValue") == prev)
         o.Set(
             A + "Value",
             "CurrentValue",
@@ -237,6 +318,7 @@ def run(req):
         pattern = dbus.Interface(o, A + "Action")
         if str(pattern.GetName(0)).lower() not in ("press", "click", "activate"):
             raise ValueError
+        guard_action()
         if not pattern.DoAction(0):
             raise ValueError
         ok = False
