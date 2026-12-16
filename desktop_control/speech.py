@@ -342,6 +342,20 @@ def _stream(directory: str):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--probe":
+        from importlib.util import find_spec
+
+        directory = _local(sys.argv[2]) if len(sys.argv) == 3 else _model()
+        if (
+            directory
+            and directory.is_dir()
+            and all(
+                find_spec(name)
+                for name in ("faster_whisper", "ctranslate2", "numpy", "onnxruntime")
+            )
+        ):
+            print("ready")
+        raise SystemExit(0)
     if sys.argv[1] == "--stream":
         directory = sys.argv[2] if len(sys.argv) == 3 else _model()
         if not directory:

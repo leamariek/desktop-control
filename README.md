@@ -107,13 +107,15 @@ Choose a window, then click the microphone or press **Ctrl+Shift+D**. Wait for â
 
 The live session uses Qt's default 16 kHz mono input. Interim captions do not execute commands. The completed phrase can locate a control or open a review. Confirm changes by keyboard or button. Entering another phrase during review cancels the previous proposal. If an action was already in flight, check for partial changes before continuing.
 
-Live voice requires the local model and Python speech packages below. It does not require FFmpeg. To use a separate interpreter set `DESKTOP_CONTROL_SPEECH_PYTHON` to its absolute executable path. On Windows an optional WSL worker runs the same packaged recognizer in an explicitly selected distribution. Set both `DESKTOP_CONTROL_WSL_DISTRO` and `DESKTOP_CONTROL_WSL_PYTHON` (absolute Linux interpreter path) before launch. This shares the microphone samples with that local distribution over a pipe. It uses its cached English model. The speech setup checks from `--diagnose` describe the single-clip path and do not test the microphone or WSL worker.
+Live voice requires the local model and Python speech packages below. It does not require FFmpeg. To use a separate interpreter set `DESKTOP_CONTROL_SPEECH_PYTHON` to its absolute executable path. On Windows an optional WSL worker runs the same packaged recognizer in an explicitly selected distribution. Set both `DESKTOP_CONTROL_WSL_DISTRO` and `DESKTOP_CONTROL_WSL_PYTHON` (absolute Linux interpreter path) before launch. This shares the microphone samples with that local distribution over a pipe. It uses its cached English model. With this option enabled, Ctrl+D also uses the WSL worker for one five-second clip. Its transcript stays in the field for review.
+
+Run `python tools/stage.py status` to inspect the installed build. The `live_voice` section checks the configured worker, model files and Qt audio library. The `native_ffmpeg_speech` section describes the separate local FFmpeg path. Missing native FFmpeg dependencies do not disable a configured WSL worker. Diagnostics never open the microphone.
 
 ## Optional dictation
 
 Install the `voice` extra with `python -m pip install ".[voice]"` in your virtual environment. Install FFmpeg and set `DESKTOP_CONTROL_SPEECH_MODEL` to the path of a local faster-whisper English model directory. The app can also use an existing cached faster-whisper-small.en model. It never downloads weights automatically.
 
-On Windows, set `DESKTOP_CONTROL_MICROPHONE` to the exact DirectShow device name. On Linux, use a local PulseAudio or ALSA input. Run `python -m desktop_control --diagnose` to check prerequisites without recording. Dictation starts on request, captures up to five seconds and puts the transcript in the bar for review. Press Enter to continue.
+For native Windows dictation without WSL, set `DESKTOP_CONTROL_MICROPHONE` to the exact DirectShow device name. On Linux, use a local PulseAudio or ALSA input. Run `python -m desktop_control --diagnose` to check prerequisites without recording. Dictation starts on request, captures up to five seconds and puts the transcript in the bar for review. Press Enter to continue.
 
 ## Control and privacy
 

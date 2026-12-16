@@ -381,6 +381,8 @@ class Capsule(W.QWidget):
         self.clear_info()
 
     def listen(self):
+        from .voice import uses_wsl
+
         if self.live:
             self.mute_live()
             return
@@ -389,10 +391,16 @@ class Capsule(W.QWidget):
             return
         if self.busy() or self._guide is not None:
             self.cancel_current()
+        if uses_wsl():
+            self.start_live(once=True)
+            return
         self.talking = bool(getattr(self.speech, "continuous", False))
         self.start_microphone(False)
 
     def toggle_live(self):
+        self.start_live(once=False)
+
+    def start_live(self, *, once):
         from .voice import LiveVoice
 
         if self.live:
@@ -404,7 +412,7 @@ class Capsule(W.QWidget):
         if self.field.text():
             self.display("Finish your typed request before starting live voice.")
             return
-        session = self.live = LiveVoice(self)
+        session = self.live = LiveVoice(self, once=once)
         if hasattr(self, "preferences"):
             session.segmenter.silence_seconds = self.preferences.silence
         session.began.connect(self.live_began)
@@ -456,6 +464,11 @@ class Capsule(W.QWidget):
             return
         clean = text.strip()
         if not clean:
+            return
+        if self.live.once:
+            self.mute_live()
+            self.field.setText(clean)
+            self.display("Check the transcript. Press Enter to continue.")
             return
         key = clean.casefold().rstrip(" .!?")
         if key in ("mute", "stop listening", "mute microphone"):

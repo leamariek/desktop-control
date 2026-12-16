@@ -3,7 +3,6 @@
 import argparse
 import ctypes
 import json
-import os
 from pathlib import Path
 from types import SimpleNamespace
 from . import speech, access, identity, __version__
@@ -20,6 +19,7 @@ def state_directory():
 def diagnostics():
     from PyQt5.QtCore import QCoreApplication
     from .instance import Instance
+    from . import voice
 
     app = QCoreApplication.instance() or QCoreApplication(["desktop-control"])
     app.setApplicationName("desktop-control")
@@ -28,10 +28,9 @@ def diagnostics():
         **Instance(state_directory()).status(),
         "semantic_guide_enabled": suggest.enabled(),
         "accessibility": "UI Automation" if access.windows else "AT-SPI",
-        "live_voice_worker": "WSL"
-        if access.windows and os.getenv("DESKTOP_CONTROL_WSL_DISTRO")
-        else "local",
-        **speech.capability(),
+        "live_voice": voice.capability(),
+        "dictation": "WSL" if voice.uses_wsl() else "local FFmpeg",
+        "native_ffmpeg_speech": speech.capability(),
     }
 
 

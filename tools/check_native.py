@@ -347,6 +347,19 @@ def check(trials, scratch, spoken=False, handoff=False):
             QTest.qWait(250)
             if spoken:
                 speak(3)
+                if number == 1 and voice.uses_wsl():
+                    with patch.object(voice.LiveVoice, "open_device") as mock_device:
+                        bar.listen()
+                        until(lambda: mock_device.called or not bar.live)
+                        if not bar.live or not bar.live.once:
+                            raise RuntimeError("Bridge dictation was unavailable")
+                        bar.live.feed(samples[0].ljust(160000, b"\x00"))
+                        until(lambda: not bar.live)
+                        if not bar.field.text() or bar.selected or bar.review:
+                            raise RuntimeError(
+                                "Single-clip dictation did not stay in the input"
+                            )
+                        bar.field.clear()
             if actual != [[expected, 0], [expected, 2]] or not events.empty():
                 raise RuntimeError("Unexpected application changes")
             if not spoken and number % 2:

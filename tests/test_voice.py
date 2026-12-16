@@ -94,6 +94,46 @@ class Voice(unittest.TestCase):
             self.assertIsNone(self.bar.live)
             self.assertFalse(self.bar.mic.recording)
 
+    def test_bridge_dictation_is_one_clip_and_never_submits(self):
+        with (
+            patch.object(voice, "uses_wsl", return_value=True),
+            patch.object(voice.LiveVoice, "start"),
+            patch.object(self.bar, "dispatch") as dispatch,
+        ):
+            self.bar.listen()
+            session = self.bar.live
+            self.assertTrue(session.once)
+            session.final.emit("Open Settings tab")
+            self.assertIsNone(self.bar.live)
+            self.assertEqual(self.bar.field.text(), "Open Settings tab")
+            dispatch.assert_not_called()
+            self.assertIsNone(self.bar.review)
+
+    def test_bridge_clip_closes_capture_at_five_seconds(self):
+        from unittest.mock import Mock
+
+        session = voice.LiveVoice(once=True)
+        session.process = Mock()
+        audio = session.audio = Mock()
+        with patch.object(session, "send") as send:
+            session.feed(LOUD * 249)
+            send.assert_not_called()
+            session.feed(LOUD * 50)
+            send.assert_called_once_with(LOUD * 250, False)
+            audio.stop.assert_called_once()
+            self.assertFalse(session.clip)
+            self.assertIsNone(session.device)
+
+    def test_voice_probe_never_starts_capture(self):
+        with (
+            patch.object(voice, "worker_command", return_value=["python", "--stream"]),
+            patch.object(speech, "_run", return_value=b"ready") as probe,
+            patch.object(voice.LiveVoice, "open_device") as microphone,
+        ):
+            self.assertTrue(voice.capability()["recognizer_configured"])
+            self.assertIn("--probe", probe.call_args.args[0])
+            microphone.assert_not_called()
+
     def test_new_speech_supersedes_inspection_without_closing_voice(self):
         from threading import Event
 

@@ -80,10 +80,14 @@ def linux_worker(path, distro):
     return root + "/" + "/".join(file.parts[1:])
 
 
+def uses_wsl():
+    return sys.platform == "win32" and bool(os.getenv("DESKTOP_CONTROL_WSL_DISTRO"))
+
+
 def worker_command():
     path = Path(speech.__file__).resolve()
     distro = os.getenv("DESKTOP_CONTROL_WSL_DISTRO")
-    if sys.platform == "win32" and distro:
+    if uses_wsl():
         python = os.getenv("DESKTOP_CONTROL_WSL_PYTHON", "")
         if not re.fullmatch(
             r"[A-Za-z0-9][A-Za-z0-9._-]*", distro
@@ -109,6 +113,31 @@ def worker_command():
     return [str(exe.absolute()), "-IB", str(path), "--stream", str(model.absolute())]
 
 
+def capability():
+    """Check the configured interpreter without opening an input device."""
+    ready = False
+    try:
+        command = worker_command()
+        command[command.index("--stream")] = "--probe"
+        ready = (
+            speech._run(command, 8, "Voice probe failed.", pcm=b"").strip() == b"ready"
+        )
+    except (OSError, ValueError, RuntimeError):
+        pass
+    try:
+        from PyQt5.QtMultimedia import QAudioInput
+
+        qt = QAudioInput is not None
+    except ImportError:
+        qt = False
+    return {
+        "worker": "WSL" if uses_wsl() else "local",
+        "recognizer_configured": ready,
+        "audio_library": qt,
+        "microphone_tested": False,
+    }
+
+
 class LiveVoice(Q.QObject):
     """Async recognition with one outstanding request and one queued final."""
 
@@ -117,8 +146,10 @@ class LiveVoice(Q.QObject):
     final = Q.pyqtSignal(str)
     ended = Q.pyqtSignal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, once=False):
         super().__init__(parent)
+        self.once = once
+        self.clip = bytearray()
         self.process = self.audio = self.device = None
         self.segmenter = Segmenter()
         self.sequence = 0
@@ -193,6 +224,18 @@ class LiveVoice(Q.QObject):
         self.feed(bytes(self.device.readAll()))
 
     def feed(self, raw):
+        if self.once:
+            if not self.process or self.inflight:
+                return
+            limit = 5 * 16000 * 2
+            self.clip.extend(raw[: limit - len(self.clip)])
+            if len(self.clip) == limit:
+                self.close_audio()
+                self.status.emit("Transcribing…")
+                self.sequence += 1
+                self.send(bytes(self.clip), False)
+                self.clip.clear()
+            return
         for kind, pcm in self.segmenter.feed(raw):
             if not self.process:
                 return
@@ -254,6 +297,15 @@ class LiveVoice(Q.QObject):
                 elif seq == self.sequence:
                     if len(value) > 800:
                         self.end("Request too long. No action taken.")
+                    elif self.once:
+                        if value:
+                            self.final.emit(value)
+                        if self.process:
+                            self.end(
+                                ""
+                                if value
+                                else "No speech recognized. You can still type."
+                            )
                     elif partial:
                         if value:
                             self.status.emit(value + "…")
@@ -267,15 +319,19 @@ class LiveVoice(Q.QObject):
                     "Voice unavailable. Check the microphone and local speech setup."
                 )
 
-    def end(self, message=""):
-        process, self.process = self.process, None
-        self.deadline.stop()
+    def close_audio(self):
         self.silence.stop()
         audio, self.audio = self.audio, None
         self.device = None
         if audio:
             audio.stop()
             audio.deleteLater()
+
+    def end(self, message=""):
+        process, self.process = self.process, None
+        self.deadline.stop()
+        self.close_audio()
+        self.clip.clear()
         self.segmenter = Segmenter()
         self.inflight = self.pending = None
         if process:

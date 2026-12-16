@@ -35,3 +35,5 @@ class Identity(unittest.TestCase):
         for key, value in identity().items():
             self.assertEqual(report[key], value)
         self.assertIn("instance_lock_pid", report)
+        self.assertFalse(report["live_voice"]["microphone_tested"])
+        self.assertIn("native_ffmpeg_speech", report)
