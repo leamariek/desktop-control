@@ -1135,6 +1135,13 @@ class X11Body:
                 text = str(args[0])
                 if not text or len(text) > MAX_TEXT:
                     return False
+                if "\n" in text and self._in_text_area():
+                    for i, part in enumerate(text.split("\n")):
+                        if i and not self._chord(*parse_chord("shift+enter", self._lookup), alive):
+                            return False
+                        if part and not self._type(part, alive):
+                            return False
+                    return True
                 return self._type(text, alive)
             if kind == "key":
                 try:
@@ -1159,6 +1166,12 @@ class X11Body:
             self._release_held()
             return False
         raise ValueError(f"not an input action: {kind}")
+
+    def _in_text_area(self) -> bool:
+        """Whether the keyboard is in a field of several lines, where Shift with Return breaks the line."""
+        w, h = self.screen_size()
+        found = self.focus(Frame(0, w, h, b"", 1.0, 0.0, ""))
+        return found is not None and found.role == "text area"
 
     def release_all(self) -> None:
         """Release every key and button we hold and restore remapped keycodes. Never checks alive."""

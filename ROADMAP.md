@@ -8,6 +8,7 @@ Where Desktop Control stands and what comes next. Each step closes on evidence f
 | --- | --- |
 | **Ink** | Every form, light and dark, at 1x and 2x. Approved pictures hold the look |
 | **Engine** | Runs on X11 with a Claude subscription: sees the screen, clicks, types, scrolls, drags, stops, and makes way when you take the mouse |
+| **Together** | Ask for something and Claude does it through the ink, live: `playground/run claude` |
 | **Suite** | 30 tasks in a browser, an editor, a file manager and LibreOffice. Each result is read back from files and pages, never from the AI |
 | **Playground** | The ink on a private Linux desktop, for anyone to try |
 
@@ -15,7 +16,7 @@ Where Desktop Control stands and what comes next. Each step closes on evidence f
 
 | Step | Done when |
 | --- | --- |
-| 1. Ink and engine in one app | You ask for something, and Claude does it through the ink, looking exactly like the approved pictures |
+| 1. Everyday use | It runs in your own X11 session, installs with one command, and the old command bar is gone |
 | 2. Codex and Grok | The same suite runs with each of them on its own subscription, and saying a name switches between them |
 | 3. Voice | You speak, the first action starts within 1.5 seconds, and speaking again changes course |
 | 4. Speed | Median time to the first action is measured and published, with the method |

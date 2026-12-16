@@ -58,7 +58,15 @@ playground/run          # or: playground/run dark
 
 Click into the window, press **Ctrl+Space**, and stay silent or type. Needs Debian or Ubuntu with `uv`, Xephyr, LibreOffice, Chrome and bubblewrap.
 
-Let Claude do real tasks, on your own subscription. Needs Claude Code signed in, Xvfb, openbox and xauth. There are 30 tasks, and each result is checked independently of the AI:
+Now let Claude do it. Same desktop, but nothing is fixed any more: ask for what you like. Needs Claude Code signed in, and `python3-dbus`:
+
+```bash
+playground/run claude
+```
+
+Try *Answer Mara with the December total and send it*, or *Why was December so expensive? Show me*.
+
+There is also a suite of 30 real tasks for the engine, each checked independently of the AI. It needs Xvfb, openbox and xauth:
 
 ```bash
 python3 -m suite --env      # what is found on this machine
@@ -70,8 +78,8 @@ python3 -m suite --run --agent "python3 -m suite.agent" --task files-rename
 
 | Works today | Next |
 | --- | --- |
-| The ink: every form above, light and dark, 1x and 2x | Ink and engine in one app |
-| The engine on Linux (X11) with Claude: sees the screen, clicks, types, stops, makes way for you | Codex and Grok |
+| The ink: every form above, light and dark, 1x and 2x | Everyday use on your own desktop |
+| Claude working through the ink on Linux (X11): sees the screen, points, writes, draws, stops, makes way for you | Codex and Grok |
 | 30 tasks with independent checks | Voice, then Wayland and Windows |
 
 The [roadmap](ROADMAP.md) says when each step counts as done. Looking for the earlier command bar for Windows and Linux? It is [0.2.0.dev8](https://github.com/leamariek/desktop-control/releases/tag/v0.2.0.dev8).
@@ -91,6 +99,7 @@ flowchart LR
 | Part | Where |
 | --- | --- |
 | The ink: shapes, motion, sound | [`desktop_control/ink`](desktop_control/ink) |
+| The app that joins ink and engine | [`desktop_control/app.py`](desktop_control/app.py) |
 | The engine: see, decide, act, look again. Its contract is in [`__init__.py`](desktop_control/core/__init__.py) | [`desktop_control/core`](desktop_control/core) |
 | The tasks and their checks | [`suite`](suite) |
 

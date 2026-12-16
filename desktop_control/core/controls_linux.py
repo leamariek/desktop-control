@@ -22,7 +22,7 @@ from .model import Box, Control, Frame
 
 # AT-SPI state bits (AtspiStateType).
 ACTIVE, EDITABLE, ENABLED, FOCUSABLE, FOCUSED = 1, 7, 8, 11, 12
-SENSITIVE, SHOWING, VISIBLE = 24, 25, 30
+MULTI_LINE, SENSITIVE, SHOWING, VISIBLE = 17, 24, 25, 30
 
 # Roles that are controls whenever they are showing.
 CONTROL_ROLES = frozenset({
@@ -49,6 +49,8 @@ ROLE_NUMBERS = {
 TOP_ROLES = frozenset({"frame", "window", "dialog", "alert", "file chooser"})
 POPUP_ROLES = frozenset({"window", "popup menu", "menu", "tool tip", "dialog", "alert"})
 MAX_NAME = 80
+# These open a message where nothing is written yet, and send one where something is.
+OPENERS = frozenset({"reply", "reply all", "forward", "antworten", "allen antworten", "weiterleiten"})
 
 
 @dataclass(frozen=True)
@@ -388,6 +390,7 @@ class Reader:
         self.clock = clock
         self._tree: AtspiTree | None = None
         self.complete = True  # whether the last reading saw everything it looked for
+        self._focused: Any = None  # the element `focus` found last
         self.path = ""  # "collection", "walk" or "" (nothing read); for tests and diagnostics
         self._slow: set[str] = set()  # applications whose Collection does not answer in time
 
@@ -533,10 +536,21 @@ class Reader:
                     path.append(step)
                 if self.clock() >= deadline:
                     return None
-                return self._judge(tree, path, frame)
+                found = self._judge(tree, path, frame)
+                if found.name.strip().lower() in OPENERS and not self._editable(tree, root):
+                    found = replace(found, source="probe-opener")
+                return found
         except Exception:
             return None
         return None
+
+    @staticmethod
+    def _editable(tree, root: Any) -> bool:
+        """Whether a window shows a field to write in. Unknown counts as yes."""
+        found = tree.matches(root, ("entry", "text", "paragraph", "section"), 24, state=EDITABLE)
+        if found is None or len(found) >= 24:
+            return True
+        return any(n is not None and has(n.states, EDITABLE) and has(n.states, SHOWING) for n in map(tree.node, found))
 
     def _judge(self, tree, path: list[Node], frame: Frame) -> Control | None:
         leaf = path[-1]
@@ -579,10 +593,31 @@ class Reader:
                     return None
                 nodes = [n for n in map(tree.node, found) if n is not None and has(n.states, FOCUSED)]
                 if nodes:
-                    return _as_control(nodes[-1], _box(tree, nodes[-1]), frame, "focus")
+                    node = nodes[-1]
+                    self._focused = node.ref
+                    if node.role in ("entry", "text") and has(node.states, MULTI_LINE):
+                        node = replace(node, role="text area")  # Shift with Return only breaks the line here
+                    return _as_control(node, _box(tree, node), frame, "focus")
         except Exception:
             return None
         return None
+
+    def caret(self, frame: Frame, active: Active | None = None) -> tuple[int, int, int] | None:
+        """Where the text cursor stands: left edge, top and height in screen pixels, or None."""
+        try:
+            tree = self._connect()
+            if self._focused is None and self.focus(frame, active) is None:
+                return None
+            ref, whole = self._focused, tree.dbus.UInt32(0)
+            at = int(tree._obj(ref).Get(A + "Text", "CaretOffset", dbus_interface=PROPS, timeout=0.3))
+            x, y, w, h = map(int, tree._call(ref, "Text", "GetCharacterExtents", tree.dbus.Int32(at), whole))
+            if h <= 0 or (x, y) == (0, 0):  # past the last character: stand behind the one before
+                x, y, w, h = map(int, tree._call(ref, "Text", "GetCharacterExtents", tree.dbus.Int32(at - 1), whole))
+                x += w
+            return (x, y, h) if h > 0 else None
+        except Exception:
+            self._focused = None
+            return None
 
 
 def _holds(box: Box | None, x: int, y: int) -> bool:

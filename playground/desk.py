@@ -168,7 +168,7 @@ class Desktop:
                    f"-env:UserInstallation=file://{self.root}/office", str(book))
         self.spawn("google-chrome", f"--app=file://{page}", f"--user-data-dir={profile}", "--no-first-run",
                    "--no-default-browser-check", "--disable-gpu", "--password-store=basic",
-                   "--disable-sync", "--disable-background-networking",
+                   "--disable-sync", "--disable-background-networking", "--force-renderer-accessibility",
                    f"--force-device-scale-factor={self.scale}", *(["--force-dark-mode"] if self.dark else []))
 
     def arrange(self, timeout: float = 30.0) -> None:

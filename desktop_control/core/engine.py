@@ -353,6 +353,7 @@ class Engine:
                 if start_task is not None:
                     start_task(text)
             generation = self._raise()
+            self._last_physical = -math.inf  # asking is the person's go: only what follows is a takeover
             self._job = _Job(text, final, generation)
             self._set_state("running")
             streaming = self._streaming

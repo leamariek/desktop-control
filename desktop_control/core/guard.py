@@ -317,6 +317,8 @@ class Guard:
             holding = self._holding(surfaces, context.focus())
             if holding:
                 return Verdict("review", f"effect-{holding[0][1]}")
+        if "\r" not in text and "\n" in text and (held := context.focus()) and held.role == "text area":
+            return Verdict("allow", "ok")  # the body breaks lines here with Shift and Return, which commits nothing
         if "\n" in text or "\r" in text:
             return self._commit((frozenset(), _RETURN), context, offered, surfaces)
         return Verdict("allow", "ok")
@@ -331,6 +333,8 @@ class Guard:
             if hint is not None and asked is not None and _nameless_action(hint):
                 # The application says more about this point than the hint does.
                 hint = None if not effect(hint) else hint
+            if asked is not None and asked.source == "probe-opener":
+                continue  # a reply or forward button in a window with nothing written: it opens the message
             seen = [c for c in (hint, asked) if c is not None]
             for control in seen:
                 if found := effect(control):
