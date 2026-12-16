@@ -2,7 +2,6 @@ $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
-$req=([Console]::In.ReadToEnd()|ConvertFrom-Json)
 $A=[System.Windows.Automation.AutomationElement]
 $T=[System.Windows.Automation.TreeScope]
 $V=[System.Windows.Automation.ValuePattern]
@@ -10,9 +9,10 @@ $R=[System.Windows.Automation.RangeValuePattern]
 $I=[System.Windows.Automation.InvokePattern]
 $S=[System.Windows.Automation.ScrollPattern]
 $all=[System.Windows.Automation.Condition]::TrueCondition
-function Reply($data) { [Console]::WriteLine(($data | ConvertTo-Json -Depth 5 -Compress)); exit 0 }
 function Key($obj) {return ($obj.GetRuntimeId() -join '-')}
 function Eligible($obj) {return ($obj.Current.IsEnabled -and !$obj.Current.IsOffscreen -and !$obj.Current.IsPassword)}
+function Invoke-DesktopRequest($req) {
+if($req.op -notin @('windows','inspect','apply')){throw 'Invalid operation'}
 $wins=@()
 $top=$null
 foreach ($el in $A::RootElement.FindAll($T::Children,$all)){
@@ -27,7 +27,7 @@ foreach ($el in $A::RootElement.FindAll($T::Children,$all)){
   if($req.window.id -ceq $row.id -and $req.window.title -ceq $row.title -and $req.window.start -eq $row.start){$top=$el;break}
  }catch{continue}
 }
-if($req.op -eq 'windows'){Reply @{windows=$wins}}
+if($req.op -eq 'windows'){return @{windows=$wins}}
 if(!$top){throw 'No match'}
 $items=@()
 $control=$null
@@ -57,7 +57,7 @@ foreach($node in $top.FindAll($T::Descendants,$all)){
   }
  }catch{continue}
 }
-if($req.op -eq 'inspect'){Reply @{items=$items}}
+if($req.op -eq 'inspect'){return @{items=$items}}
 if(!$control -or !(Eligible $control) -or !(Eligible $top) -or $top.Current.Name -cne $req.window.title -or $control.Current.Name -cne $req.item.name){throw 'Changed'}
 if((Get-FileHash -LiteralPath $req.file -Algorithm SHA256).Hash -ne $req.digest -or [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -gt ($req.expires*1000)){throw 'Expired'}
 $ok=$false
@@ -98,4 +98,18 @@ switch ($req.item.kind) {
  }
  default {throw 'Unknown'}
 }
-if($ok){Reply @{result='verified'}}else{Reply @{result='requested'}}
+if($ok){return @{result='verified'}}else{return @{result='requested'}}
+}
+
+while ($null -ne ($line = [Console]::ReadLine())) {
+ try {
+  $reply = Invoke-DesktopRequest (ConvertFrom-Json -InputObject $line)
+  [Console]::WriteLine((ConvertTo-Json -InputObject $reply -Compress -Depth 5))
+ } catch {
+  [Console]::WriteLine('{"error":true}')
+ } finally {
+  $line=$null
+  $reply=$null
+  $Error.Clear()
+ }
+}
