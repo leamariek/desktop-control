@@ -39,9 +39,9 @@ Select **Choose window** and pick an ordinary local app with an empty text field
 | Click Next | Invokes a supported navigation button. Check the result in the app |
 | Scroll down | Moves a scroll control and checks its position |
 
-You can start with an action such as **Scroll down**. Pick the window from the menu that opens. Your request goes directly to review. If you know its exact title, try **Use Garden notes** or **In Garden notes, type in Note: Tulips**. A duplicate title opens a picker. A missing title never falls back to another app.
+You can start with an action such as **Scroll down**. Pick the window from the menu that opens. Your request goes directly to review. If you know its exact title, try **Use Garden notes** or **In Garden notes, type in Note: Tulips**. Keep punctuation in the window title, including commas. A duplicate title opens a picker. A missing title never falls back to another app.
 
-Press Enter on a visible review or click **Confirm**. Editing the command cancels the previous review. Press Esc to disconnect. Highlighting a tab never selects it on its own.
+Press Enter on a visible review or click **Confirm**. Editing the command cancels the previous review. Press Esc to disconnect. You can also ask **Where is the Settings tab?** and then say or type **Do it**. This opens a review for the highlighted tab. You still confirm before selection. If the bar reports a requested action without verification, check the actual result before trying again.
 
 Actions require confirmation. A review expires after 30 seconds. An idle selection expires after two minutes. Editing the request cancels pending work. Inspect the result before retrying an interrupted operation.
 

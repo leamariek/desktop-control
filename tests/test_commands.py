@@ -100,3 +100,41 @@ class Commands(unittest.TestCase):
             self.send("In Garden notes, send the email")
             self.assertIsNone(self.bar.review)
             windows.assert_not_called()
+
+    def test_window_punctuation_is_part_of_the_title(self):
+        exact = dict(self.target, title="Garden notes!", pid=10)
+        with patch.object(access, "windows_list", return_value=[self.target, exact]):
+            self.send("Use Garden notes!")
+            self.assertEqual(self.bar.selected, exact)
+
+    def test_question_and_follow_up_keep_the_same_target(self):
+        self.send("Use Garden notes")
+        self.send("Where is the Settings tab?")
+        pointed = self.bar.pointed
+        self.assertIsNotNone(pointed)
+        self.assertIsNone(self.bar.review)
+        self.send("Do it.")
+        self.assertIs(self.bar.review, pointed)
+        self.assertFalse(pointed.used)
+
+    def test_unverified_actions_are_named_correctly(self):
+        from types import SimpleNamespace
+
+        for kind, label in (
+            ("type", "Text"),
+            ("scroll", "Scroll"),
+            ("click", "Click"),
+            ("tab", "Tab"),
+        ):
+            with self.subTest(kind=kind):
+                review = SimpleNamespace(item={"kind": kind}, window=self.target)
+                self.bar.done(review, "requested")
+                self.assertTrue(self.bar.note.text().startswith(label))
+                self.assertNotIn(" verified.", self.bar.note.text())
+
+    def test_named_tab_in_window_with_comma(self):
+        target = dict(self.target, title="Garden, notes")
+        with patch.object(access, "windows_list", return_value=[target]):
+            self.send("In Garden, notes, highlight the Settings tab")
+            self.assertIsNotNone(self.bar.pointed)
+            self.assertEqual(self.bar.pointed.window, target)

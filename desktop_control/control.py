@@ -166,10 +166,19 @@ class Desktop(Capsule):
         t = text.rstrip("?!.,").casefold()
         previous, self.pointed = self.pointed, None
         self.marker.hide()
-        scoped = re.fullmatch(r"(?:in|on) (.{1,110}?),\s*(.+)", text, re.I)
-        use = re.fullmatch(
-            r"(?:use|control|choose|switch to) (.{1,110}?)", text.rstrip(".?!"), re.I
+        # A title can itself contain commas or end in punctuation.
+        scoped = re.fullmatch(
+            r"(?:in|on) (.{1,110}?),\s*((?:click|type|write|scroll|press|open|highlight)\b.+)",
+            text,
+            re.I,
         )
+        use = re.fullmatch(r"(?:use|control|choose|switch to) (.{1,110}?)", text, re.I)
+        question = re.fullmatch(
+            r"(?:where is|where's|find|show me) (.{1,74} tab)[.?!]?", text, re.I
+        )
+        if question:
+            text = "Highlight " + question[1]
+            t = text.casefold()
         if scoped:
             try:
                 access.parse(scoped[2])
@@ -178,7 +187,7 @@ class Desktop(Capsule):
                 return
             self.choose(scoped[2], scoped[1])
             return
-        if t == "open it":
+        if t == "open it" or (previous and t in ("do it", "click it", "select it")):
             self.field.clear()
             if (
                 previous
@@ -372,15 +381,19 @@ class Desktop(Capsule):
         )
 
     def done(self, review, result):
-        msg = "Click requested. Check the result in the window."
+        kind = review.item["kind"]
+        msg = {
+            "type": "Text requested. Check the field before retrying.",
+            "scroll": "Scroll requested. Check the position before retrying.",
+            "click": "Click requested. Check the result in the window.",
+            "tab": "Tab selection requested. Check the selected tab.",
+        }[kind]
         if result == "verified":
-            msg = (
-                "Text verified."
-                if review.item["kind"] == "type"
-                else "Scroll position verified."
-            )
-        if review.item["kind"] == "tab":
-            msg = "Tab selected." if result == "verified" else "Check the selected tab."
+            msg = {
+                "type": "Text verified.",
+                "scroll": "Scroll position verified.",
+                "tab": "Tab selected.",
+            }.get(kind, msg)
         self.display(
             msg + "\n" + review.window["title"] + "  ·  Esc disconnects.",
             "Change window",
