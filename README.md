@@ -38,6 +38,16 @@ python3 -m venv .venv
 
 Linux window control uses the session accessibility bus. The system interpreter at `/usr/bin/python3` needs the `dbus` module. Debian and Ubuntu provide it through `python3-dbus`. Apps must expose their controls through AT-SPI. Some toolkits and compositors provide only partial access.
 
+On a minimal Ubuntu desktop or WSLg session, Qt's XCB plugin may also require `libxcb-icccm4`, `libxcb-image0`, `libxcb-keysyms1`, `libxcb-render-util0`, `libxcb-util1`, and `libxcb-xinerama0`. Qt live speech uses `libpulse-mainloop-glib0`. If the window fails to open, check the plugin's shared libraries first.
+
+## Explore a window
+
+Choose one window. **What can I do here?** refreshes its available controls. Select a row, use Tab and Enter, or say **Show two**. The bar locates the control and asks you to review a separate command before changing it. Temporary numbers appear on supported single displays. Use **More controls** for the next page and **Clear marks** to dismiss. Targets are checked again before use.
+
+**Watch this window** follows changes to eligible controls for up to a minute, without capturing screen pixels. It uses accessibility information and reports changes to the control list, layout or scroll position. Typing, starting a new command, dismissing the view or leaving the bar stops the watch. A list of controls cannot explain every change in a document.
+
+**Guide me to the preferences** can suggest a Settings tab by its name. The built-in vocabulary works offline. To try additional semantic matches with an already installed local Ollama `nomic-embed-text:latest` model, set `DESKTOP_CONTROL_LOCAL_GUIDE=1`. Only an explicit **Guide me** or **Help me find** request that needs a fallback sends the question and up to 32 eligible control labels and roles to `127.0.0.1:11434`. Labels can contain private information. Enable this only with a trusted local service. No model is downloaded. A suggestion never authorizes an action.
+
 ## Try it in a disposable window
 
 Select **Choose window** and pick an ordinary local app with an empty text field. The bar lists commands for the controls the app exposes. Use throwaway text while testing.
@@ -102,4 +112,6 @@ The tests use synthetic inputs. Optional recognition tests skip when the local s
 
 Use a clean Git checkout and a dedicated Python environment with the versions in `tools/build-requirements.txt`. Run `python tools/build.py`. The script checks the file list, exports the commit and builds an offline wheel. It places the wheel, source ZIP and SHA-256 manifest in a versioned folder under `dist/`. Repeating a build of the same commit checks the bytes against the existing candidate. The script never publishes.
 
-Install the wheel into a test environment, leave the checkout, and run `python -m desktop_control --diagnose`. Compare the version, imported location and commit with the manifest. An unstamped local install or direct source run reports development status. The instance lock PID is a hint, not a health check. See the [roadmap](ROADMAP.md) for release criteria.
+Install the wheel into a test environment, leave the checkout, and run `python -m desktop_control --diagnose`. Compare the version, imported location and commit with the manifest. An unstamped local install or direct source run reports development status. The instance lock PID is a hint. If another build owns the lock, finish pending work and quit it before switching versions.
+
+Use the installed Python with `python -I path/to/tools/check_install.py path/to/candidate` to verify the manifest, installed files, command line, offscreen GUI, single-instance behavior and shutdown. Use `python -m tools.check_native --speech --trials 2` from a checkout to test the voice workflow with FFmpeg-generated English phrases. This uses the local recognizer and replaces microphone access with a synthetic audio source. See the [roadmap](ROADMAP.md) for release criteria.

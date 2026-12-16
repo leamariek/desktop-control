@@ -4,7 +4,8 @@ import re, time, threading
 from PyQt5 import QtCore as Q, QtWidgets as W
 from desktop_control.capsule import Capsule
 from desktop_control.glass import style_menu
-from . import access, tasks
+from . import access, tasks, controls, badges, suggest
+from .watch import Watch
 
 
 class Desktop(Capsule):
@@ -25,6 +26,9 @@ class Desktop(Capsule):
         from .guide import Marker
 
         self.marker = Marker(self)
+        self.labels = badges.Badges(self)
+        self.catalog = None
+        self.watching = None
         self.ready.connect(self.complete)
         self.expiry = Q.QTimer(self)
         self.expiry.timeout.connect(self.expire)
@@ -77,12 +81,21 @@ class Desktop(Capsule):
         self.field.setCursorPosition(len(self.field.text()))
 
     def focus_changed(self, state):
+        if state != Q.Qt.ApplicationActive:
+            self.end_watch("Watching paused. Choose the window again to restart.")
+            self.clear_marks()
         if state != Q.Qt.ApplicationActive and (
             self.review or self.applying or self.live
         ):
             self.cancel_current()
 
     def expire(self):
+        if not self.watching and self.catalog and self.catalog[2] <= time.monotonic():
+            self.clear_marks()
+            if not self.field.text() and not self.busy():
+                self.display(
+                    "Numbers expired. Ask for “Show controls” to refresh them."
+                )
         if self.pointed and self.pointed.expires <= time.time():
             self.pointed = None
             self.marker.hide()
@@ -97,6 +110,11 @@ class Desktop(Capsule):
             self.cancel_current()
             self.display("Window selection expired. Choose a window again.")
 
+    def dismiss_info(self):
+        self.end_watch()
+        self.clear_marks()
+        self.clear_info()
+
     def clear_info(self):
         if self.resumable:
             self.resumable = False
@@ -106,10 +124,10 @@ class Desktop(Capsule):
         super().clear_info()
 
     def stop_work(self):
+        self.end_watch()
         paused = self.resumable
         self.resumable = False
-        self.pointed = None
-        self.marker.hide()
+        self.clear_marks()
         self.selected = self.review = self.pending = None
         self.following = ""
         interrupted = self.applying
@@ -174,6 +192,7 @@ class Desktop(Capsule):
         self.safe(lambda: cb(result))
 
     def dispatch(self, text):
+        self.end_watch()
         text = re.sub(
             r"^(?:please |(?:can|could|would) you (?:please )?)",
             "",
@@ -191,9 +210,78 @@ class Desktop(Capsule):
         if redirect:
             text = tasks.navigation("Open " + redirect[1])
         t = text.rstrip("?!.,").casefold()
-        previous, self.pointed = self.pointed, None
-        self.marker.hide()
+        previous, catalog = self.pointed, self.catalog
+        self.clear_marks()
+        if t in {
+            "watch this window",
+            "watch window",
+            "watch controls",
+            "watch for changes",
+        }:
+            if not self.selected or time.monotonic() >= self.until:
+                self.display(
+                    "Choose a window, then ask to watch it.",
+                    "Choose window",
+                    self.choose,
+                )
+                return
+            self.field.clear()
+            self.until = time.monotonic() + 120
+            self.watching = Watch(self, self.selected)
+            self.watching.updated.connect(self.watch_update)
+            self.watching.stopped.connect(self.watch_stopped)
+            self.display("Watching available controls…", heading=self.selected["title"])
+            self.watching.start()
+            return
+        if t in controls.CLEAR:
+            self.field.clear()
+            self.clear_info()
+            return
+        guidance = re.fullmatch(
+            r"(?:guide me(?: to| through)?|help me find) (.{1,110})", text, re.I
+        )
+        if guidance:
+            if not self.selected or self.until <= time.monotonic():
+                self.display(
+                    "Choose a window first, then ask for guidance.",
+                    "Choose window",
+                    self.choose,
+                )
+                return
+            self.suggest_control(guidance[1])
+            return
+        if t in controls.LIST or t in ("next controls", "more controls"):
+            if not self.selected or self.until <= time.monotonic():
+                self.choose("show controls")
+            else:
+                start = (
+                    catalog[3] + 8
+                    if catalog and t in ("next controls", "more controls")
+                    else 0
+                )
+                self.list_controls(start)
+            return
+        number = controls.index(t)
+        if number is not None:
+            if (
+                not catalog
+                or catalog[0] != self.selected
+                or number >= len(catalog[1])
+                or catalog[2] <= time.monotonic()
+                or self.until <= time.monotonic()
+            ):
+                self.display(
+                    "Ask for “Show controls” first, then choose a listed number."
+                )
+                return
+            self.find_control(expected=catalog[1][number])
+            return
+        query = controls.question(text)
+        if query and self.selected and self.until > time.monotonic():
+            self.find_control(query=query)
+            return
         if t == "resume":
+            self.field.clear()
             if not self.selected or time.monotonic() >= self.until:
                 self.display("Choose the same window first, then type Resume.")
                 return
@@ -287,26 +375,163 @@ class Desktop(Capsule):
             self.selected = self.review = None
             super().dispatch(text)
 
+    def clear_marks(self):
+        self.pointed = self.catalog = None
+        self.labels.hide()
+        self.marker.hide()
+
+    def edited(self, text):
+        self.end_watch()
+        super().edited(text)
+
+    def live_began(self):
+        self.end_watch()
+        if self.request_cancel is not None and not self.applying:
+            # Supersede a read-only probe without dropping the newly spoken correction.
+            self.generation += 1
+            self.request_cancel.set()
+            self.request_cancel = self.pending = None
+        super().live_began()
+
+    def watch_update(self, items, summary):
+        if self.sender() is self.watching and self.watching.window == self.selected:
+            self.clear_marks()
+            self.show_controls(items, status=summary)
+
+    def watch_stopped(self, message):
+        if self.sender() is not self.watching:
+            return
+        self.watching.deleteLater()
+        self.watching = None
+        if message:
+            self.clear_marks()
+            self.display(message)
+        self.layout_bar()
+
+    def end_watch(self, message=""):
+        if self.watching:
+            self.watching.stop(message)
+
+    def suggest_control(self, question):
+        target = self.selected
+
+        def lookup(event):
+            items = access.inspect(target, event)
+            matches = suggest.suggest(question, items, event)
+            if not matches or event.is_set():
+                return []
+            current = access.inspect(target, event)
+            return [item for item in matches if item in current]
+
+        def present(matches):
+            if not matches:
+                self.display(
+                    "No clear match in this window.",
+                    "Show controls",
+                    self.list_controls,
+                )
+                return
+            # Suggestions only present a list. They never arm an action.
+            self.show_controls(matches, suggested=True)
+
+        self.launch_job(lookup, present)
+
+    def list_controls(self, start=0):
+        target = self.selected
+        self.launch_job(
+            lambda event: access.inspect(target, event),
+            lambda items: self.show_controls(items, start),
+        )
+
+    def show_controls(self, items, start=0, suggested=False, status=""):
+        items = controls.ordered(items)
+        if not items:
+            if status:
+                self.display(
+                    "No supported controls visible.",
+                    heading="Watching · " + self.selected["title"],
+                )
+                return
+            self.display(
+                "No supported controls found. Choose another window.",
+                "Choose window",
+                self.choose,
+            )
+            return
+        if start >= len(items):
+            start = 0
+        page = items[start : start + 8]
+        self.catalog = self.selected, page, time.monotonic() + 30, start
+        rows = [(item["name"], controls.KINDS[item["kind"]]) for item in page]
+        more = len(items) > 8
+        title = self.selected["title"]
+        if status:
+            title = "Watching · " + title
+            self.catalog = self.selected, page, self.watching.expires, start
+        if more:
+            title = f"{title}   ·   {start + 1}–{start + len(page)} of {len(items)}"
+        self.display(
+            status
+            or (
+                "Possible match. Select a row to locate it."
+                if suggested
+                else "Select a control or say “Show one” to locate it."
+            ),
+            "More controls" if more else "Change window",
+            (lambda: self.dispatch("More controls")) if more else self.choose,
+            heading=title,
+            choices=rows,
+            select=lambda number: self.dispatch(f"Show {number}"),
+        )
+        self.labels.show(page)
+
+    def find_control(self, query=None, expected=None):
+        target = self.selected
+
+        def find(event):
+            items = access.inspect(target, event)
+            choices = (
+                controls.resolve(items, *query)
+                if query
+                else [i for i in items if i == expected]
+            )
+            if len(choices) != 1:
+                return choices
+            item = choices[0]
+            if item["kind"] == "scroll":
+                return "scroll"
+            return controls.locate(target, item, event)
+
+        def found(result):
+            if result == "scroll":
+                self.display("Try “Scroll up” or “Scroll down” to review a scroll.")
+            elif isinstance(result, list):
+                if not result:
+                    self.display(
+                        "No match in this window. Try “Show controls”.",
+                        "Show controls",
+                        self.list_controls,
+                    )
+                else:
+                    self.show_controls(result)
+            else:
+                self.point(result)
+
+        self.launch_job(find, found)
+
     def point(self, review):
         if self.selected != review.window:
             return
         self.pointed = review
-        if review.item.get("position"):
-            self.show_marker(review.item["position"])
-        hint = "Put “Tulips” there" if isinstance(review, tasks.Field) else "Open it"
-        self.display(f"Found {review.item['name']}. Try “{hint}” within 30 seconds.")
-
-    def show_marker(self, position):
-        x, y = map(int, position.split(","))
-        app = W.QApplication.instance()
-        screen = app.primaryScreen()
-        ratio = screen.devicePixelRatio()
-        if (
-            len(app.screens()) == 1
-            and app.platformName() in ("windows", "xcb")
-            and screen.geometry().contains(round(x / ratio), round(y / ratio))
-        ):
-            self.marker.show_at(round(x / ratio), round(y / ratio))
+        pt = badges.logical_point(review.item)
+        if pt is not None:
+            self.marker.show_at(pt.x(), pt.y())
+        hint = {
+            "type": "Say “Put” followed by your text and “there”.",
+            "tab": "Say “Open it” to review this tab.",
+            "click": "Say “Click it” to review this button.",
+        }[review.item["kind"]]
+        self.display(hint, heading=controls.label(review.item))
 
     def prepare(self, plan, expected=None, continuation=False):
         target = self.selected
@@ -383,25 +608,16 @@ class Desktop(Capsule):
     def select(self, target, request=""):
         self.selected = target
         self.until = time.monotonic() + 120
+        if request == "show controls":
+            self.list_controls()
+            return
         if request:
             self.prepare(tasks.parse(request))
         else:
             self.launch_job(lambda event: access.inspect(target, event), self.describe)
 
     def describe(self, items):
-        labels = []
-        for item in items:
-            name = item["name"]
-            kind = item["kind"]
-            if kind == "tab":
-                labels.append("Highlight the " + name + " tab")
-            if kind == "type":
-                labels.append("Type in " + name + ": hello" if name else "Type hello")
-            if kind == "click":
-                labels.append("Click " + name)
-            if kind == "scroll":
-                labels.append("Scroll down")
-        if not labels:
+        if not items:
             self.selected = None
             self.display(
                 "No supported fields, tabs, navigation buttons or scroll bars here.",
@@ -410,14 +626,7 @@ class Desktop(Capsule):
             )
             return
         self.field.setFocus()
-        self.display(
-            self.selected["title"]
-            + "\n"
-            + "  ·  ".join(dict.fromkeys(labels))[:220]
-            + "\nReview each action. Esc disconnects.",
-            "Change window",
-            self.choose,
-        )
+        self.show_controls(items)
 
     def show_review(self, review, following="", continuation=False):
         if self.selected != review.window:
@@ -440,9 +649,10 @@ class Desktop(Capsule):
         later = f"\nNext for review · {following}" if following else ""
         prefix = "Step 1 verified. " if continuation else ""
         self.display(
-            f"{self.selected['title']}\n{prefix}{what}   ·   {label}{later}\nEnter confirms. Esc stops.",
+            f"{prefix}{what}   ·   {label}{later}\nEnter confirms. Esc stops.",
             "Confirm",
             lambda: self.apply_review(review),
+            heading=self.selected["title"],
         )
 
     def apply_review(self, review):

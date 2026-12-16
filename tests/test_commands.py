@@ -59,6 +59,65 @@ class Commands(unittest.TestCase):
         self.wait()
         self.assertIsNone(self.bar.selected)
 
+    def test_numbering_is_guidance_and_clears(self):
+        self.send("Use Garden notes")
+        with patch.object(access, "request") as native:
+            self.send("What can I do here?")
+            self.assertIn("Settings", self.bar.rows[0].accessibleName())
+            self.bar.rows[0].click()
+            self.wait()
+            self.assertEqual(self.bar.pointed.item["name"], "Settings")
+            self.assertIsNone(self.bar.review)
+            self.send("Clear marks")
+            self.assertIsNone(self.bar.catalog)
+            self.assertIsNone(self.bar.pointed)
+            self.send("Open it")
+            self.assertIsNone(self.bar.review)
+            native.assert_not_called()
+
+    def test_numbering_rechecks_identity(self):
+        self.send("Use Garden notes")
+        self.send("Show controls")
+        self.items[1] = dict(self.items[1], position="90,95")
+        self.send("Show 1")
+        self.assertIsNone(self.bar.pointed)
+        self.assertIsNone(self.bar.review)
+
+    def test_suggestion_only_shows_options(self):
+        self.send("Use Garden notes")
+        with patch.object(access, "request") as native:
+            self.send("Guide me to the program preferences")
+            self.assertIsNone(self.bar.review)
+            self.assertIsNone(self.bar.pointed)
+            self.assertEqual(self.bar.catalog[1], [self.items[1]])
+            self.bar.back.click()
+            self.assertIsNone(self.bar.catalog)
+            self.send("Open it")
+            self.assertIsNone(self.bar.review)
+            native.assert_not_called()
+
+    def test_button_guidance_and_review(self):
+        self.items.append(dict(kind="click", id="next", name="Next", position="300,55"))
+        self.send("Use Garden notes")
+        self.send("Point to the Next button")
+        self.assertEqual(self.bar.pointed.item["id"], "next")
+        self.send("Click it")
+        self.assertEqual(self.bar.review.item["kind"], "click")
+        self.assertFalse(self.bar.review.used)
+
+    def test_multiple_matches_require_choice(self):
+        self.items.append(
+            dict(kind="tab", id="other", name="New settings", position="72,60")
+        )
+        self.items[1] = dict(self.items[1], name="App settings")
+        self.send("Use Garden notes")
+        self.send("Where is Settings?")
+        self.assertIsNone(self.bar.pointed)
+        self.assertEqual(len(self.bar.catalog[1]), 2)
+        self.send("Show me two")
+        self.assertEqual(self.bar.pointed.item["name"], "App settings")
+        self.assertIsNone(self.bar.review)
+
     def test_exact_name_and_explicit_confirmation(self):
         self.send("In Garden notes, type in Note: Keep This Case.")
         p = self.bar
@@ -155,7 +214,7 @@ class Commands(unittest.TestCase):
         ) as native:
             self.send("Use Garden notes")
             self.send("Where do I write the note?")
-            self.assertIn("Note", self.bar.note.text())
+            self.assertIn("Note", self.bar.heading.text())
             self.assertIsNone(self.bar.review)
             self.send("Put ‘Tulips’ there, then open Settings.")
             self.assertEqual(self.bar.review.text, "Tulips")
@@ -235,6 +294,7 @@ class Commands(unittest.TestCase):
             self.confirm()
             self.send("Resume")
             self.assertIsNone(self.bar.review)
+            self.assertFalse(self.bar.field.text())
             self.assertEqual(
                 [c.args[0]["item"]["id"] for c in native.call_args_list],
                 ["editor", "settings"],

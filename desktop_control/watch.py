@@ -1,0 +1,90 @@
+"""Read-only monitoring of eligible controls in a single, user-chosen window."""
+
+from collections import Counter
+import threading
+import time
+
+from PyQt5 import QtCore as Q
+
+from . import access
+
+
+def difference(old, new):
+    def ids(items):
+        return Counter((i["id"], i["kind"], i["name"]) for i in items)
+
+    before, after = ids(old), ids(new)
+    appeared, gone = sum((after - before).values()), sum((before - after).values())
+    if appeared or gone:
+        return f"{appeared} newly available · {gone} no longer available"
+    if old != new:
+        return "Layout or scroll position changed"
+    return ""
+
+
+class Watch(Q.QObject):
+    """At most one probe at a time. Late probes are discarded on Stop."""
+
+    updated = Q.pyqtSignal(object, str)
+    stopped = Q.pyqtSignal(str)
+    observed = Q.pyqtSignal(object)
+
+    def __init__(self, parent, target):
+        super().__init__(parent)
+        self.window = dict(target)
+        self.cancel = threading.Event()
+        self.previous = None
+        self.pending = False
+        self.expires = time.monotonic() + 60
+        self.timer = Q.QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        self.observed.connect(self.accept)
+
+    def start(self):
+        self.timer.start(900)
+        self.poll()
+
+    def poll(self):
+        if self.cancel.is_set():
+            return
+        if time.monotonic() >= self.expires:
+            self.stop("One minute elapsed. Ask to watch again.")
+            return
+        if self.pending:
+            return
+        self.pending = True
+
+        def read():
+            try:
+                items = access.inspect(self.window, self.cancel)
+            except Exception:
+                items = None
+            if not self.cancel.is_set():
+                try:
+                    self.observed.emit(items)
+                except RuntimeError:
+                    pass  # Window closed while the callback was queued.
+
+        threading.Thread(target=read, daemon=True).start()
+
+    def accept(self, items):
+        self.pending = False
+        if self.cancel.is_set():
+            return
+        if items is None or time.monotonic() >= self.expires:
+            self.stop("Watch ended. Choose the window again to refresh.")
+            return
+        if self.previous is None:
+            summary = "Watching available controls for one minute."
+        else:
+            summary = difference(self.previous, items)
+        self.previous = items
+        if summary:
+            self.updated.emit(items, summary)
+
+    def stop(self, message=""):
+        if not self.cancel.is_set():
+            self.cancel.set()
+            self.timer.stop()
+            self.previous = None
+            self.stopped.emit(message)

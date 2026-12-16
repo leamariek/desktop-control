@@ -281,4 +281,6 @@ class LiveVoice(Q.QObject):
                 process.deleteLater()
             else:
                 process.kill()
+                # Reap the recognizer even when Stop immediately precedes app exit.
+                process.waitForFinished(50)
         self.ended.emit(message)

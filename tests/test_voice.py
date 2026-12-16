@@ -85,6 +85,19 @@ class Voice(unittest.TestCase):
         self.assertIsNone(self.bar.live)
         self.assertIsNone(self.bar.selected)
 
+    def test_new_speech_supersedes_inspection_without_closing_voice(self):
+        from threading import Event
+
+        session = self.session()
+        old = self.bar.request_cancel = Event()
+        generation = self.bar.generation
+        session.began.emit()
+        self.assertTrue(old.is_set())
+        self.assertIs(session, self.bar.live)
+        self.assertGreater(self.bar.generation, generation)
+        session.final.emit("Stop")
+        self.assertIsNone(self.bar.live)
+
     def test_typing_and_focus_stop_voice(self):
         session = self.session()
         QTest.keyClicks(self.bar.field, "Draft")

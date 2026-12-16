@@ -46,7 +46,9 @@ foreach($node in $top.FindAll($T::Descendants,$all)){
    else{continue}
    $kind='tab';$b=$c.BoundingRectangle;$pos="$([int]($b.X+$b.Width/2)),$([int]($b.Y+$b.Height/2))"
   }
-  elseif($c.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $node.TryGetCurrentPattern($I::Pattern,[ref]$p)){$kind='click'}
+  elseif($c.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $node.TryGetCurrentPattern($I::Pattern,[ref]$p)){
+   $kind='click';$b=$c.BoundingRectangle;$pos="$([int]($b.X+$b.Width/2)),$([int]($b.Y+$b.Height/2))"
+  }
   elseif($c.ControlType.ProgrammaticName -eq 'ControlType.ScrollBar' -and $node.TryGetCurrentPattern($R::Pattern,[ref]$p) -and !$p.Current.IsReadOnly){$kind='scroll';$pos=$p.Current.Value;$method='range'}
   elseif($node.TryGetCurrentPattern($S::Pattern,[ref]$p) -and $p.Current.VerticallyScrollable){$kind='scroll';$pos=$p.Current.VerticalScrollPercent;$method='view'}
   if(!$kind){continue}

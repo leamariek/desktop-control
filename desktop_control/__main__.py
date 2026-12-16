@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from . import speech, access, identity, __version__
 from .tasks import Checkpoint
+from . import suggest
 
 
 def state_directory():
@@ -17,15 +18,15 @@ def state_directory():
 
 
 def diagnostics():
-    from PyQt5.QtCore import QCoreApplication, QLockFile
+    from PyQt5.QtCore import QCoreApplication
+    from .instance import Instance
 
     app = QCoreApplication.instance() or QCoreApplication(["desktop-control"])
     app.setApplicationName("desktop-control")
-    lock = QLockFile(str(state_directory() / "window.lock"))
-    ok, pid, _, _ = lock.getLockInfo()
     return {
         **identity(),
-        "instance_lock_pid": pid if ok else None,
+        **Instance(state_directory()).status(),
+        "semantic_guide_enabled": suggest.enabled(),
         "accessibility": "UI Automation" if access.windows else "AT-SPI",
         "live_voice_worker": "WSL"
         if access.windows and os.getenv("DESKTOP_CONTROL_WSL_DISTRO")
@@ -56,6 +57,7 @@ def main():
     from .control import Desktop
     from .guide import Guide
     from .hotkey import register_hotkey
+    from .instance import Instance
 
     if access.windows:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
@@ -68,12 +70,15 @@ def main():
     app.setWindowIcon(application_icon())
     state = state_directory()
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    lock = Q.QLockFile(str(state / "window.lock"))
-    if not lock.tryLock(0):
-        if lock.error() != Q.QLockFile.LockFailedError:
-            raise RuntimeError("Could not open the local state folder")
-        (state / "show").touch()
-        return 0
+    instance = Instance(state)
+    try:
+        if not instance.claim():
+            return 0
+    except (OSError, RuntimeError) as error:
+        if app.platformName() == "offscreen":
+            raise
+        W.QMessageBox.warning(None, "desktop-control", str(error))
+        return 1
     try:
         hints = SimpleNamespace(
             examples=("Control a window",),
@@ -91,12 +96,7 @@ def main():
             bar.shortcut.activated.connect(bar.summon)
 
         def check():
-            marker = state / "show"
-            if marker.is_file() and not marker.is_symlink():
-                try:
-                    marker.unlink()
-                except OSError:
-                    return
+            if instance.requested():
                 bar.summon()
 
         timer = Q.QTimer(app)
@@ -104,13 +104,14 @@ def main():
         timer.start(300)
         bar.summon()
         bar.display(
-            "Choose a window or type a request.\nCtrl+Shift+D starts live voice. Ctrl+G opens the guide.",
+            "Ctrl+Shift+D for live voice   ·   Ctrl+G for guidance",
             "Choose window",
             bar.choose,
+            heading="Choose a window or type a request",
         )
         return app.exec_()
     finally:
-        lock.unlock()
+        instance.release()
 
 
 if __name__ == "__main__":

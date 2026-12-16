@@ -120,6 +120,11 @@ def run(req):
                 position = f"{int(x + w // 2)},{int(y + h // 2)}"
             elif role in ("button", "push button") and "Action" in caps:
                 kind = "click"
+                if "Component" in caps:
+                    x, y, w, h = dbus.Interface(o, A + "Component").GetExtents(
+                        dbus.UInt32(0)
+                    )
+                    position = f"{int(x + w // 2)},{int(y + h // 2)}"
             elif role == "scroll bar" and "Value" in caps:
                 kind = "scroll"
                 position = float(prop(o, "Value", "CurrentValue"))

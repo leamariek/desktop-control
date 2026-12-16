@@ -125,14 +125,53 @@ def gtk_fixture(title):
         time.sleep(0.001)
 
 
-def check(trials, scratch):
+def synthesize():
+    from desktop_control import voice
+
+    command = ["ffmpeg"]
+    if sys.platform == "win32" and os.getenv("DESKTOP_CONTROL_WSL_DISTRO"):
+        command = voice.worker_command()[:4] + command
+    phrases = [
+        "Where do I write the note?",
+        "Put tulips there, then open settings.",
+        "Actually open Preview instead.",
+        "Stop.",
+    ]
+    return [
+        subprocess.check_output(
+            [
+                *command,
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "flite=text=" + phrase.replace(",", r"\,") + ":voice=slt",
+                "-ar",
+                "16000",
+                "-ac",
+                "1",
+                "-f",
+                "s16le",
+                "pipe:1",
+            ],
+            timeout=15,
+        )
+        + bytes(640 * 35)
+        for phrase in phrases
+    ]
+
+
+def check(trials, scratch, spoken=False):
     from unittest.mock import patch
-    from desktop_control import access, control, identity, tasks
+    from desktop_control import access, control, identity, tasks, voice
     from PyQt5.QtTest import QTest
     from PyQt5.QtWidgets import QApplication
 
     app = QApplication([])
     app.setQuitOnLastWindowClosed(False)
+    samples = synthesize() if spoken else []
     title = "Garden notes " + secrets.token_hex(6)
     child_env = dict(os.environ)
     child_env.pop("QT_QPA_PLATFORM", None)
@@ -188,14 +227,59 @@ def check(trials, scratch):
             bar.submit()
             wait()
 
+        def until(test, timeout=20):
+            end = time.monotonic() + timeout
+            while not test() and time.monotonic() < end:
+                QTest.qWait(10)
+            if not test():
+                raise RuntimeError(f"Timed out in the test app. {bar.note.text()}")
+
+        def speak(which):
+            if bar.live is None:
+                with patch.object(voice.LiveVoice, "open_device") as simulated:
+                    bar.toggle_live()
+                    until(lambda: simulated.called or not bar.live)
+                    if not simulated.called:
+                        raise RuntimeError("Offline test recognizer unavailable")
+            received = []
+            bar.live.final.connect(received.append)
+            bar.live.feed(samples[which])
+            until(lambda: received or not bar.live)
+            if not received:
+                raise RuntimeError("No final voice result")
+            if which == 3:
+                if bar.live or bar.selected or bar.review:
+                    raise RuntimeError("Voice Stop did not disconnect")
+            else:
+                wait()
+
         def trial(number):
             nonlocal bar
             start = time.monotonic()
             submit("Use " + title)
+            submit("Watch this window")
+            until(lambda: bar.catalog is not None)
+            if not bar.watching or not any(i["name"] == "Note" for i in bar.catalog[1]):
+                raise RuntimeError("Watch did not find the note field.")
             selected = time.monotonic()
-            submit("Where do I write the note?")
+            if spoken:
+                speak(0)
+            else:
+                submit("Where do I write the note?")
+            if not bar.pointed or bar.pointed.item["name"] != "Note":
+                raise RuntimeError("A different field was highlighted.")
             pointed = time.monotonic()
-            submit('Put "Tulips" there, then open Settings.')
+            if spoken:
+                speak(1)
+            else:
+                submit('Put "Tulips" there, then open Settings.')
+            if (
+                not bar.review
+                or bar.review.text.lower() != "tulips"
+                or not events.empty()
+            ):
+                raise RuntimeError("Wrong review or effect before confirmation")
+            expected = bar.review.text
             submit("")
             if not bar.review or bar.review.item["name"] != "Settings":
                 raise RuntimeError(bar.note.text())
@@ -216,7 +300,12 @@ def check(trials, scratch):
                 submit("Resume")
                 if not bar.review or bar.review.item["name"] != "Settings":
                     raise RuntimeError(bar.note.text())
-            submit("Actually, open Preview instead.")
+            if spoken:
+                speak(2)
+            else:
+                submit("Actually, open Preview instead.")
+            if not bar.review or bar.review.item["name"] != "Preview":
+                raise RuntimeError("Did not replace the pending destination.")
             submit("")
             if "Tab selected." not in bar.note.text():
                 raise RuntimeError(bar.note.text())
@@ -227,12 +316,15 @@ def check(trials, scratch):
                 if bar.review:
                     raise RuntimeError("Resume was reusable.")
             QTest.qWait(250)
-            if actual != [["Tulips", 0], ["Tulips", 2]] or not events.empty():
+            if spoken:
+                speak(3)
+            if actual != [[expected, 0], [expected, 2]] or not events.empty():
                 raise RuntimeError("Unexpected application changes")
             print(
                 json.dumps(
                     {
                         "trial": number,
+                        "speech": spoken,
                         "verified": actual,
                         "stop_ms": stop_ms,
                         "locate_ms": round((pointed - selected) * 1000, 1),
@@ -265,7 +357,12 @@ if __name__ == "__main__":
     else:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument(
+            "--speech",
+            action="store_true",
+            help="Use FFmpeg synthetic voice instead of typing.",
+        )
         parser.add_argument("--trials", type=int, choices=range(1, 51), default=1)
         options = parser.parse_args()
         with tempfile.TemporaryDirectory() as folder:
-            check(options.trials, folder)
+            check(options.trials, folder, options.speech)

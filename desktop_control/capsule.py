@@ -1,7 +1,7 @@
 """Compact floating command field. All effects are explicit and local."""
 
 import threading
-from .glass import style_menu, TOOLTIPS
+from .glass import style_menu, TOOLTIPS, ControlRow
 from PyQt5 import QtCore as Q, QtGui as G, QtWidgets as W
 
 
@@ -100,23 +100,45 @@ class Capsule(W.QWidget):
         self.info = W.QFrame(self)
         self.info.setObjectName("info")
         self.info.setStyleSheet("""
-          QFrame#info{background:rgba(252,252,250,243);border:1px solid #d4d4d2;border-radius:17px}
-          QLabel{color:#202020;font-size:14px;background:transparent}
-          QPushButton{border-radius:13px;background:#eaeae8;color:#212121;font-size:13px;padding:5px 13px}
-          QPushButton#act{background:#111111;color:white}
+          QFrame#info{background:qlineargradient(x1:0,y1:0,x2:.7,y2:1, stop:0 rgba(255,255,254,249),stop:1 rgba(247,247,244,242));border:1px solid rgba(45,45,41,45);border-radius:20px}
+          QLabel{color:#41413f;font-size:14px;background:transparent}
+          QLabel#heading{color:#1c1c1a;font-size:16px;font-weight:600}
+          QPushButton{border-radius:15px;background:#eaeae8;color:#212121;font-size:13px;padding:6px 14px;border:1px solid transparent}
+          QPushButton#act{background:#161615;color:white}
           QPushButton:hover{background:#dededb}
+          QPushButton#act:hover{background:#393938}
+          QPushButton:focus{border:1px solid #3e3e3c}
+          QPushButton#act:focus{border:1px solid #adada9}
         """)
         col = W.QVBoxLayout(self.info)
-        col.setContentsMargins(16, 13, 16, 13)
+        col.setContentsMargins(16, 15, 16, 14)
+        col.setSpacing(9)
+        self.heading = W.QLabel()
+        self.heading.setObjectName("heading")
+        self.heading.setTextFormat(Q.Qt.PlainText)
+        self.heading.setWordWrap(True)
+        self.heading.hide()
+        col.addWidget(self.heading)
         self.note = W.QLabel()
         self.note.setTextFormat(Q.Qt.PlainText)
         self.note.setWordWrap(True)
         self.note.setTextInteractionFlags(Q.Qt.TextSelectableByMouse)
         col.addWidget(self.note)
+        self.rows = []
+        self.row_action = None
+        group = W.QVBoxLayout()
+        group.setSpacing(3)
+        for number in range(1, 9):
+            row = ControlRow(self.info, number)
+            row.clicked.connect(lambda _, n=number: self.select_row(n))
+            row.hide()
+            group.addWidget(row)
+            self.rows.append(row)
+        col.addLayout(group)
         buttons = W.QHBoxLayout()
         buttons.addStretch()
         self.back = W.QPushButton("Dismiss")
-        self.back.clicked.connect(self.clear_info)
+        self.back.clicked.connect(self.dismiss_info)
         buttons.addWidget(self.back)
         self.act = W.QPushButton()
         self.act.setObjectName("act")
@@ -164,6 +186,7 @@ class Capsule(W.QWidget):
         stoppable = (
             self.busy()
             or self.live is not None
+            or getattr(self, "watching", None) is not None
             or getattr(self, "review", None) is not None
         )
         self.stop.setVisible(stoppable)
@@ -175,7 +198,7 @@ class Capsule(W.QWidget):
         )
         text_width = self.field.fontMetrics().horizontalAdvance(visible)
         width = min(
-            max(300, text_width + reserve + 32, 364 if not self.info.isHidden() else 0),
+            max(300, text_width + reserve + 32, 392 if not self.info.isHidden() else 0),
             max(240, min(800, avail.width() - 48)),
         )
         self.field.setGeometry(42, 15, width - reserve - 20, 32)
@@ -184,6 +207,7 @@ class Capsule(W.QWidget):
         self.dismiss.move(11, 2)
         self.info.setFixedWidth(width)
         self.note.setFixedWidth(width - 36)
+        self.heading.setFixedWidth(width - 36)
         h = self.info.heightForWidth(width) if not self.info.isHidden() else 0
         if h > 0:
             h = max(h, self.info.sizeHint().height())
@@ -221,18 +245,41 @@ class Capsule(W.QWidget):
             or self.follow.isActive()
         )
 
-    def display(self, text, label=None, action=None):
+    def select_row(self, number):
+        if (
+            self.row_action
+            and self.info.isVisible()
+            and self.rows[number - 1].isVisible()
+        ):
+            self.safe(lambda: self.row_action(number))
+
+    def display(
+        self, text, label=None, action=None, *, heading="", choices=(), select=None
+    ):
         self.action = action
+        self.heading.setText(heading)
+        self.heading.setVisible(bool(heading))
+        self.row_action = select
+        for index, row in enumerate(self.rows):
+            if index < len(choices):
+                row.set_item(*choices[index])
+                row.show()
+            else:
+                row.hide()
         self.act.setVisible(bool(label))
         self.act.setText(label or "")
-        self.note.setText(text if len(text) <= 450 else text[:447] + "…")
+        self.note.setText(text)
         self.info.show()
         self.layout_bar()
+
+    def dismiss_info(self):
+        self.clear_info()
 
     def clear_info(self):
         if self.busy():
             self.cancel_current()
         self.info.hide()
+        self.row_action = None
         self.action = None
         self.layout_bar()
         self.field.setFocus()

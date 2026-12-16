@@ -40,6 +40,70 @@ def enable_menu(field):
     field.customContextMenuRequested.connect(show)
 
 
+class ControlRow(W.QAbstractButton):
+    """Keyboard-accessible index row. Selecting one requests guidance only."""
+
+    def __init__(self, parent, number):
+        super().__init__(parent)
+        self.number = number
+        self.name = self.role = ""
+        self.setCursor(Q.Qt.PointingHandCursor)
+        self.setFocusPolicy(Q.Qt.StrongFocus)
+        self.setFixedHeight(36)
+        self.setSizePolicy(W.QSizePolicy.Expanding, W.QSizePolicy.Fixed)
+
+    def set_item(self, name, role):
+        self.name = name or role.capitalize()
+        self.role = role if name else ""
+        self.setAccessibleName(f"Show {self.number}. {self.name} {self.role}")
+        self.setToolTip(self.name)
+        self.update()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Q.Qt.Key_Enter, Q.Qt.Key_Return):
+            self.click()
+        else:
+            super().keyPressEvent(event)
+
+    def paintEvent(self, event):
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.setPen(Q.Qt.NoPen)
+        hover = self.underMouse() or self.hasFocus()
+        painter.setBrush(
+            G.QColor(32, 32, 29, 24 if self.isDown() else 15 if hover else 7)
+        )
+        painter.drawRoundedRect(self.rect(), 11, 11)
+        if self.hasFocus():
+            painter.setBrush(Q.Qt.NoBrush)
+            painter.setPen(G.QPen(G.QColor("#333331"), 1.5))
+            painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 10, 10)
+        painter.setPen(Q.Qt.NoPen)
+        painter.setBrush(G.QColor("#242423"))
+        painter.drawEllipse(Q.QPoint(19, 18), 10, 10)
+        font = self.font()
+        font.setPixelSize(12)
+        font.setWeight(G.QFont.Medium)
+        painter.setFont(font)
+        painter.setPen(G.QColor("#ffffff"))
+        painter.drawText(Q.QRect(9, 8, 20, 20), Q.Qt.AlignCenter, str(self.number))
+        painter.setPen(G.QColor("#595955"))
+        painter.drawText(
+            self.rect().adjusted(0, 0, -13, 0),
+            Q.Qt.AlignRight | Q.Qt.AlignVCenter,
+            self.role,
+        )
+        width = self.width() - painter.fontMetrics().horizontalAdvance(self.role) - 62
+        font.setPixelSize(14)
+        painter.setFont(font)
+        painter.setPen(G.QColor("#1b1b19"))
+        painter.drawText(
+            Q.QRect(39, 0, width, 36),
+            Q.Qt.AlignLeft | Q.Qt.AlignVCenter,
+            painter.fontMetrics().elidedText(self.name, Q.Qt.ElideRight, width),
+        )
+
+
 class Choice(W.QPushButton):
     """Small single-choice menu with a keyboard-operable, hand-drawn disclosure."""
 
