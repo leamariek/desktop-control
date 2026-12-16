@@ -1,6 +1,7 @@
 """Exercise only this test's disposable window, via the installed package."""
 
 import ctypes as C
+import argparse
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,19 @@ import subprocess
 import sys
 import threading
 import time
+import tempfile
+
+
+def resets():
+    ready = threading.Event()
+
+    def reader():
+        for command in sys.stdin:
+            if command.strip() == "reset":
+                ready.set()
+
+    threading.Thread(target=reader, daemon=True).start()
+    return ready
 
 
 def report(text, index):
@@ -17,10 +31,13 @@ def report(text, index):
 
 
 def windows_fixture(title):
+    from PyQt5.QtCore import Qt
     from PyQt5 import QtWidgets as W
 
     app = W.QApplication([])
     window = W.QWidget()
+    window.setAttribute(Qt.WA_ShowWithoutActivating)
+    window.setWindowFlag(Qt.WindowDoesNotAcceptFocus)
     window.setWindowTitle(title)
     layout = W.QVBoxLayout(window)
     note = W.QLineEdit()
@@ -36,6 +53,24 @@ def windows_fixture(title):
 
     note.textChanged.connect(changed)
     tabs.currentChanged.connect(changed)
+    from PyQt5.QtCore import QTimer
+
+    pending = resets()
+
+    def reset():
+        if pending.is_set():
+            pending.clear()
+            note.blockSignals(True)
+            tabs.blockSignals(True)
+            note.clear()
+            tabs.setCurrentIndex(0)
+            note.blockSignals(False)
+            tabs.blockSignals(False)
+            changed()
+
+    timer = QTimer(window)
+    timer.timeout.connect(reset)
+    timer.start(20)
     window.show()
     changed()
     app.exec_()
@@ -54,6 +89,7 @@ def gtk_fixture(title):
 
     bind("gtk_init", None, ptr, ptr)(None, None)
     window = bind("gtk_window_new", ptr, integer)(0)
+    bind("gtk_window_set_focus_on_map", None, ptr, integer)(window, 0)
     bind("gtk_window_set_title", None, ptr, string)(window, title.encode())
     box = bind("gtk_box_new", ptr, integer, integer)(1, 5)
     add = bind("gtk_container_add", None, ptr, ptr)
@@ -72,19 +108,26 @@ def gtk_fixture(title):
     read_text = bind("gtk_entry_get_text", string, ptr)
     current = bind("gtk_notebook_get_current_page", integer, ptr)
     poll = bind("gtk_main_iteration_do", integer, integer)
+    write = bind("gtk_entry_set_text", None, ptr, string)
+    switch = bind("gtk_notebook_set_current_page", None, ptr, integer)
+    pending = resets()
     last = None
     while True:
         poll(0)
+        if pending.is_set():
+            pending.clear()
+            write(note, b"")
+            switch(tabs, 0)
         value = read_text(note).decode(), current(tabs)
         if value != last:
             report(*value)
             last = value
-        time.sleep(0.005)
+        time.sleep(0.001)
 
 
-def check():
+def check(trials, scratch):
     from unittest.mock import patch
-    from desktop_control import access, control, identity
+    from desktop_control import access, control, identity, tasks
     from PyQt5.QtTest import QTest
     from PyQt5.QtWidgets import QApplication
 
@@ -96,6 +139,7 @@ def check():
     binary = sys.executable if access.windows else "/usr/bin/python3"
     child = subprocess.Popen(
         [binary, "-IB", str(Path(__file__).resolve()), "--fixture", title],
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
         env=child_env,
@@ -123,7 +167,8 @@ def check():
         if target is None:
             raise RuntimeError("Test window is unavailable on the accessibility bus")
 
-        bar = control.Desktop()
+        checkpoint = tasks.Checkpoint(Path(scratch) / "navigation.json")
+        bar = control.Desktop(checkpoint=checkpoint)
         bar.show()
         bar.activateWindow()
 
@@ -143,27 +188,75 @@ def check():
             bar.submit()
             wait()
 
-        with patch.object(access, "windows_list", return_value=[target]):
+        def trial(number):
+            nonlocal bar
+            start = time.monotonic()
             submit("Use " + title)
+            selected = time.monotonic()
             submit("Where do I write the note?")
+            pointed = time.monotonic()
             submit('Put "Tulips" there, then open Settings.')
             submit("")
             if not bar.review or bar.review.item["name"] != "Settings":
                 raise RuntimeError(bar.note.text())
+            stop_ms = None
+            if number % 2 == 0:
+                interrupt = time.monotonic()
+                bar.stop.click()
+                QTest.qWait(2)
+                stop_ms = round(1000 * (time.monotonic() - interrupt), 1)
+                if bar.review or bar.selected or bar.busy():
+                    raise RuntimeError("Stop did not invalidate the review.")
+                bar.close()
+                bar.deleteLater()
+                bar = control.Desktop(checkpoint=tasks.Checkpoint(checkpoint.path))
+                bar.show()
+                bar.activateWindow()
+                submit("Use " + title)
+                submit("Resume")
+                if not bar.review or bar.review.item["name"] != "Settings":
+                    raise RuntimeError(bar.note.text())
             submit("Actually, open Preview instead.")
             submit("")
             if "Tab selected." not in bar.note.text():
                 raise RuntimeError(bar.note.text())
             actual = [events.get(timeout=5)[1:] for _ in range(2)]
+            completed = time.monotonic()
+            if number % 2 == 0:
+                submit("Resume")
+                if bar.review:
+                    raise RuntimeError("Resume was reusable.")
             QTest.qWait(250)
             if actual != [["Tulips", 0], ["Tulips", 2]] or not events.empty():
                 raise RuntimeError("Unexpected application changes")
+            print(
+                json.dumps(
+                    {
+                        "trial": number,
+                        "verified": actual,
+                        "stop_ms": stop_ms,
+                        "locate_ms": round((pointed - selected) * 1000, 1),
+                        "total_ms": round((completed - start) * 1000, 1),
+                    }
+                ),
+                flush=True,
+            )
+
+        with patch.object(access, "windows_list", return_value=[target]):
+            print(json.dumps({"build": identity()}), flush=True)
+            for number in range(1, trials + 1):
+                if number > 1:
+                    print("reset", file=child.stdin, flush=True)
+                    if events.get(timeout=5) != [pid, "", 0]:
+                        raise RuntimeError("Disposable window did not reset")
+                    QTest.qWait(100)
+                trial(number)
             bar.close()
-            print(json.dumps({"build": identity(), "verified": actual}))
     finally:
         child.terminate()
         child.wait(timeout=5)
         child.stdout.close()
+        child.stdin.close()
 
 
 if __name__ == "__main__":
@@ -171,4 +264,8 @@ if __name__ == "__main__":
         (windows_fixture if sys.platform == "win32" else gtk_fixture)(sys.argv[2])
     else:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
-        check()
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--trials", type=int, choices=range(1, 51), default=1)
+        options = parser.parse_args()
+        with tempfile.TemporaryDirectory() as folder:
+            check(options.trials, folder)

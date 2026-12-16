@@ -1,4 +1,4 @@
-"""Optional offline English dictation. Only listen() opens an audio device.
+"""Offline English dictation. Live voice sends bounded PCM over anonymous pipes.
 
 Set DESKTOP_CONTROL_SPEECH_PYTHON to a trusted interpreter with faster-whisper installed,
 DESKTOP_CONTROL_SPEECH_MODEL to a local CTranslate2 English model directory and DESKTOP_CONTROL_FFMPEG
@@ -290,34 +290,64 @@ def listen(seconds: int = 5, cancel: Event | None = None) -> str:
     return _decode(args, seconds, cancel=cancel)
 
 
-def _worker(directory: str):
+def _load_model(directory: str):
     # Isolated virtual environment. Ignore remote model names even if launched directly.
     os.environ.update(_OFFLINE)
     if not _local(directory).is_dir():
         raise ValueError("A local model directory is required.")
-    import numpy as np
     from faster_whisper import WhisperModel
 
-    samples = (
-        np.frombuffer(sys.stdin.buffer.read(), dtype="<i2").astype("float32") / 32768
-    )
-    model = WhisperModel(
+    return WhisperModel(
         directory,
         device="cpu",
         compute_type="int8",
         cpu_threads=min(4, os.cpu_count() or 1),
         local_files_only=True,
     )
+
+
+def _recognize(model, pcm, interim=False):
+    import numpy as np
+
+    samples = np.frombuffer(pcm, dtype="<i2").astype("float32") / 32768
     parts, _ = model.transcribe(
         samples,
         language="en",
-        beam_size=3,
-        vad_filter=True,
+        beam_size=1 if interim else 3,
+        vad_filter=not interim,
         condition_on_previous_text=False,
     )
     text = " ".join(part.text.strip() for part in parts)
-    sys.stdout.buffer.write(" ".join(text.split()).encode("utf-8"))
+    return " ".join(text.split())
+
+
+def _stream(directory: str):
+    """Keep the recognizer warm only while the user has live voice enabled."""
+    import json
+    import struct
+
+    model = _load_model(directory)
+    print(json.dumps({"ready": True}), flush=True)
+    stream = sys.stdin.buffer
+    while header := stream.read(9):
+        seq, interim, size = struct.unpack("<IBI", header)
+        if not 0 < size <= 16 * _RATE * 2 or size % 2:
+            raise ValueError("Invalid voice sample size.")
+        pcm = stream.read(size)
+        if len(pcm) != size:
+            return
+        text = _recognize(model, pcm, bool(interim))
+        print(json.dumps({"seq": seq, "text": text}), flush=True)
+        del pcm, text
 
 
 if __name__ == "__main__":
-    _worker(sys.argv[1])
+    if sys.argv[1] == "--stream":
+        directory = sys.argv[2] if len(sys.argv) == 3 else _model()
+        if not directory:
+            raise SystemExit("Missing local model")
+        _stream(str(directory))
+    else:
+        model = _load_model(sys.argv[1])
+        text = _recognize(model, sys.stdin.buffer.read())
+        sys.stdout.buffer.write(text.encode("utf-8"))

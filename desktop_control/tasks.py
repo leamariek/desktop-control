@@ -40,6 +40,20 @@ def quoted(value):
     return value[1:end], value[end + 1 :]
 
 
+def spoken(text):
+    """Speech rarely includes quote marks. Require an explicit word boundary."""
+    text = text.strip()
+    match = re.fullmatch(
+        r"put (.{1,140}?) there([.?!]?|(?:,\s*|\s+)(?:and then|then|and) "
+        r"(?:open|select|scroll) .+)",
+        text,
+        re.I,
+    )
+    if match and match[1][0] not in QUOTES and '"' not in match[1]:
+        return f'Put "{match[1]}" there{match[2]}'
+    return text
+
+
 def navigation(text):
     """The only allowed continuation is tab selection or a single scroll."""
     text = text.strip().rstrip(".?!")
@@ -60,7 +74,7 @@ def navigation(text):
 def parse(text, field=None):
     question = re.fullmatch(
         r"(?:where do I (?:write|type|enter)|show me|highlight|find|where is) "
-        r"(?:the )?(.{1,55}?)(?: field)?[.?!]?",
+        r"(?:(?:the|a|an) )?(.{1,55}?)(?: field)?[.?!]?",
         text,
         re.I,
     )

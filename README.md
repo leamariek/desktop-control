@@ -64,8 +64,17 @@ Actions require confirmation. A review expires after 30 seconds. An idle selecti
 | Ctrl+Shift+W | Choose a window while the bar has focus |
 | Ctrl+G | Open Desktop Guide |
 | Ctrl+D | Dictate a request when local speech is configured |
+| Ctrl+Shift+D | Start or mute a live local voice session |
 | Esc | Stop the current operation in the bar or guide |
 | Ctrl+Q | Quit from the bar |
+
+## Live voice
+
+Choose a window, then press **Ctrl+Shift+D**. Wait for “Listening…” before speaking. Use **Ctrl+Shift+D** again or click the waveform to mute. Typing, losing focus, minimizing or pressing Esc also ends listening. The bar pauses after ten seconds of silence and rejects continuous utterances longer than fifteen seconds.
+
+The live session uses Qt's default 16 kHz mono input. Interim captions do not execute commands. The completed phrase can locate a control or open a review. Confirm changes by keyboard or button. Entering another phrase during review cancels the previous proposal. If an action was already in flight, check for partial changes before continuing.
+
+Live voice requires the local model and Python speech packages below. It does not require FFmpeg. To use a separate interpreter set `DESKTOP_CONTROL_SPEECH_PYTHON` to its absolute executable path. On Windows an optional WSL worker runs the same packaged recognizer in an explicitly selected distribution. Set both `DESKTOP_CONTROL_WSL_DISTRO` and `DESKTOP_CONTROL_WSL_PYTHON` (absolute Linux interpreter path) before launch. This shares the microphone samples with that local distribution over a pipe. It uses its cached English model. The speech setup checks from `--diagnose` describe the single-clip path and do not test the microphone or WSL worker.
 
 ## Optional dictation
 
@@ -87,7 +96,7 @@ Use only on trusted, reversible controls. Never target terminals, credentials, s
 python -m unittest discover -s tests
 ```
 
-The tests use synthetic inputs. Optional recognition tests skip when the local speech stack is missing. Run `python -m tools.check_native` from a checkout in an interactive desktop session to exercise a separate disposable Qt window on Windows or GTK 3 window on Linux. This check restricts discovery to its own child process and reads the result back from the test application. Standalone Linux desktops, different application toolkits and physical microphone setups need separate validation.
+The tests use synthetic inputs. Optional recognition tests skip when the local speech stack is missing. Run `python -m tools.check_native --trials 2` from a checkout in an interactive desktop session to exercise a separate disposable Qt window on Windows or GTK 3 window on Linux. This check restricts discovery to its own child process and reads the result back from the test application. Every second trial closes and recreates the bar after Stop and checks that Resume cannot replay a completed action. Standalone Linux desktops, different application toolkits and physical microphone setups need separate validation.
 
 ## Build and identify a candidate
 

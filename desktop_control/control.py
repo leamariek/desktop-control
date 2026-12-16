@@ -39,7 +39,7 @@ class Desktop(Capsule):
         )
 
     def listen(self):
-        if self.review:
+        if self.review and not self.live:
             self.clear_info()
         super().listen()
 
@@ -58,6 +58,7 @@ class Desktop(Capsule):
     def summon(self):
         if (
             self._guide is not None
+            or self.live
             or self.review
             or self.pointed
             or self.busy()
@@ -76,7 +77,9 @@ class Desktop(Capsule):
         self.field.setCursorPosition(len(self.field.text()))
 
     def focus_changed(self, state):
-        if state != Q.Qt.ApplicationActive and (self.review or self.applying):
+        if state != Q.Qt.ApplicationActive and (
+            self.review or self.applying or self.live
+        ):
             self.cancel_current()
 
     def expire(self):

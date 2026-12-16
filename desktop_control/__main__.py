@@ -3,6 +3,7 @@
 import argparse
 import ctypes
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from . import speech, access, identity, __version__
@@ -26,6 +27,9 @@ def diagnostics():
         **identity(),
         "instance_lock_pid": pid if ok else None,
         "accessibility": "UI Automation" if access.windows else "AT-SPI",
+        "live_voice_worker": "WSL"
+        if access.windows and os.getenv("DESKTOP_CONTROL_WSL_DISTRO")
+        else "local",
         **speech.capability(),
     }
 
@@ -72,7 +76,8 @@ def main():
         return 0
     try:
         hints = SimpleNamespace(
-            examples=("Control a window",), mic_hint="Dictate for five seconds (Ctrl+D)"
+            examples=("Control a window",),
+            mic_hint="Dictate (Ctrl+D) · Live voice (Ctrl+Shift+D)",
         )
         bar = Desktop(
             checkpoint=Checkpoint(state / "navigation.json"),
@@ -99,7 +104,7 @@ def main():
         timer.start(300)
         bar.summon()
         bar.display(
-            "Select an app to get started. Ctrl+G opens the screen guide.",
+            "Choose a window or type a request.\nCtrl+Shift+D starts live voice. Ctrl+G opens the guide.",
             "Choose window",
             bar.choose,
         )

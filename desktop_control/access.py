@@ -1,13 +1,16 @@
 """Local, explicit window selection. Never route unrecognized input to native controls."""
 
-import sys, os, json, time, re, threading
+import atexit, sys, os, json, time, re, threading
 from pathlib import Path
 
 from . import speech
+from .worker import Worker
 from hashlib import sha256
 
 d = Path(__file__).resolve().parent
 windows = sys.platform == "win32"
+_worker = Worker()
+atexit.register(_worker.close)
 
 
 def snapshot():
@@ -16,6 +19,9 @@ def snapshot():
 
 
 def request(req, cancel=None, only=None):
+    payload = json.dumps(
+        dict(req, self=os.getpid(), only=only), allow_nan=False
+    ).encode("ascii")
     if windows:
         if os.environ.get("SESSIONNAME", "").lower() != "console":
             raise ValueError("Console required")
@@ -30,15 +36,14 @@ def request(req, cancel=None, only=None):
             "-Command",
             (d / "access_windows.ps1").read_text(),
         ]
+        return _worker.call(cmd, payload, cancel)
     else:
         cmd = ["/usr/bin/python3", "-IB", str(d / "access_linux.py")]
     raw = speech._run(
         cmd,
         9,
         "Accessibility unavailable. Check the selected window.",
-        pcm=json.dumps(dict(req, self=os.getpid(), only=only), allow_nan=False).encode(
-            "ascii"
-        ),
+        pcm=payload,
         cancel=cancel,
     )
     return json.loads(raw.decode("utf-8-sig"))

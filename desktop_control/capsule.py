@@ -56,6 +56,7 @@ class Capsule(W.QWidget):
         self.setWindowTitle(getattr(commands, "title", "desktop-control"))
         self.setAttribute(Q.Qt.WA_TranslucentBackground)
         self.speech, self.guide_factory = speech, guide_factory
+        self.live = None
         self.commands = commands or {}
         self.cancel_voice = self._guide = self.drag = None
         self.generation = 0
@@ -131,6 +132,7 @@ class Capsule(W.QWidget):
         for key, fn in [
             ("Escape", self.cancel_current),
             ("Ctrl+D", self.listen),
+            ("Ctrl+Shift+D", self.toggle_live),
             ("Ctrl+/", self.help),
             ("Ctrl+G", self.guide),
             ("Ctrl+Q", self.close),
@@ -159,12 +161,19 @@ class Capsule(W.QWidget):
         if not hasattr(self, "info"):
             return
         avail = self.geometry_available()
-        stoppable = self.busy() or getattr(self, "review", None) is not None
+        stoppable = (
+            self.busy()
+            or self.live is not None
+            or getattr(self, "review", None) is not None
+        )
         self.stop.setVisible(stoppable)
-        self.mic.recording = self.cancel_voice is not None
+        self.mic.recording = self.cancel_voice is not None or self.live is not None
         self.mic.update()
         reserve = 88 if stoppable else 54
-        text_width = self.field.fontMetrics().horizontalAdvance(self.field.text())
+        visible = self.field.text() or (
+            self.field.placeholderText() if self.live else ""
+        )
+        text_width = self.field.fontMetrics().horizontalAdvance(visible)
         width = min(
             max(300, text_width + reserve + 32, 364 if not self.info.isHidden() else 0),
             max(240, min(800, avail.width() - 48)),
@@ -287,6 +296,7 @@ class Capsule(W.QWidget):
             self.start_microphone(True)
 
     def stop_work(self):
+        self.mute_live()
         self.generation += 1
         self.follow.stop()
         self.talking = False
@@ -310,11 +320,15 @@ class Capsule(W.QWidget):
         self.safe(self.stop_work)
 
     def edited(self, text):
+        self.mute_live()
         if self.busy() or self._guide is not None:
             self.cancel_current()
         self.clear_info()
 
     def listen(self):
+        if self.live:
+            self.mute_live()
+            return
         if self.cancel_voice is not None or self.talking:
             self.cancel_current()
             return
@@ -322,6 +336,78 @@ class Capsule(W.QWidget):
             self.cancel_current()
         self.talking = bool(getattr(self.speech, "continuous", False))
         self.start_microphone(False)
+
+    def toggle_live(self):
+        from .voice import LiveVoice
+
+        if self.live:
+            self.mute_live()
+            return
+        if self.busy() or self._guide is not None:
+            self.cancel_current()
+            return
+        if self.field.text():
+            self.display("Finish your typed request before starting live voice.")
+            return
+        session = self.live = LiveVoice(self)
+        session.began.connect(self.live_began)
+        session.status.connect(self.live_status)
+        session.final.connect(self.live_final)
+        session.ended.connect(self.live_ended)
+        self.layout_bar()
+        session.start()
+
+    def mute_live(self):
+        if self.live:
+            self.live.end()
+
+    def live_ended(self, message):
+        if self.sender() is not self.live:
+            return
+        session, self.live = self.live, None
+        session.deleteLater()
+        self.field.setPlaceholderText("Enter a command")
+        self.layout_bar()
+        if message and not self.busy() and not getattr(self, "review", None):
+            self.display(message)
+
+    def live_status(self, text):
+        if self.sender() is self.live:
+            self.field.setPlaceholderText(text)
+            self.layout_bar()
+
+    def live_began(self):
+        if self.sender() is not self.live:
+            return
+        if self.busy():
+            self.cancel_current()
+        else:
+            self.clear_info()
+
+    def live_final(self, text):
+        from .tasks import spoken
+
+        if self.sender() is not self.live:
+            return
+        if (
+            not self.isActiveWindow()
+            or self.isMinimized()
+            or self.busy()
+            or self.field.text()
+        ):
+            self.mute_live()
+            return
+        clean = text.strip()
+        if not clean:
+            return
+        key = clean.casefold().rstrip(" .!?")
+        if key in ("mute", "stop listening", "mute microphone"):
+            self.mute_live()
+        elif key in ("stop", "stop please", "cancel", "pause"):
+            self.cancel_current()
+        else:
+            # Never send a blank transcript to submit(), where Enter can confirm.
+            self.safe(lambda: self.dispatch(spoken(clean)))
 
     def start_microphone(self, again):
         if not self.speech:
@@ -401,7 +487,13 @@ class Capsule(W.QWidget):
             menu.addAction("Commands\tCtrl+/", self.help)
         for title, fn in [
             ("Desktop Guide     Ctrl+G", self.guide),
-            ("Voice     Ctrl+D", self.listen),
+            ("Dictate once     Ctrl+D", self.listen),
+            (
+                "Mute live voice     Ctrl+Shift+D"
+                if self.live
+                else "Live voice     Ctrl+Shift+D",
+                self.toggle_live,
+            ),
             ("Minimize", self.minimize),
             ("Quit     Ctrl+Q", self.close),
         ]:

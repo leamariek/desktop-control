@@ -9,6 +9,15 @@ from desktop_control import access, tasks
 
 
 class Tasks(unittest.TestCase):
+    def test_spoken_literal_has_explicit_end(self):
+        self.assertEqual(tasks.parse("Where do I write a note?").field, "note")
+        self.assertEqual(
+            tasks.spoken("Put tulips there, then open Settings."),
+            'Put "tulips" there, then open Settings.',
+        )
+        for request in ('Put "tulips" there', "Type tulips and open Settings"):
+            self.assertEqual(tasks.spoken(request), request)
+
     def test_explicit_text_and_navigation(self):
         plan = tasks.parse(
             'Type in Note: "Tulips and then open Settings", then open Preview'

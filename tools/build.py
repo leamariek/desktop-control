@@ -37,6 +37,8 @@ FILES = {
             "hotkey",
             "speech",
             "tasks",
+            "voice",
+            "worker",
         )
     ),
     *(
@@ -49,6 +51,8 @@ FILES = {
             "speech",
             "tasks",
             "identity",
+            "voice",
+            "worker",
         )
     ),
 }
