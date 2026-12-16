@@ -11,6 +11,7 @@ KINDS = {
     "type": "empty field",
     "click": "button",
     "scroll": "scroll area",
+    "toggle": "display setting",
 }
 NUMBERS = ("one", "two", "three", "four", "five", "six", "seven", "eight")
 LIST = {
@@ -63,12 +64,21 @@ def label(item, limit=42):
     name = item["name"].strip()
     if len(name) > limit:
         name = name[: limit - 1] + "…"
+    if item["kind"] == "toggle":
+        return f"{name} · {'on' if item['checked'] else 'off'}"
     return (
         f"{name} · {KINDS[item['kind']]}" if name else KINDS[item["kind"]].capitalize()
     )
 
 
 def question(text):
+    option = re.fullmatch(
+        r"(?:where|how) (?:do|can) i (?:turn|switch) (?:on|off) (?:the )?(.+?)",
+        text.rstrip(".?!"),
+        re.I,
+    )
+    if option:
+        return option[1], "toggle"
     match = re.fullmatch(
         r"(?:where(?: is|'s| can i find| do i find)|show me|point (?:me )?to|"
         r"highlight|find|locate|how do i (?:get to|open|find|access)) "
@@ -97,7 +107,7 @@ def resolve(items, query, kind=None):
 
 
 def locate(window, item, event):
-    if item["kind"] == "type":
+    if item["kind"] in ("type", "toggle"):
         return tasks.Field(window, item, time.time() + 30)
     if item["kind"] == "click":
         command = f"Click {item['name']}"

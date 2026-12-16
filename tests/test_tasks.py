@@ -9,6 +9,15 @@ from desktop_control import access, tasks
 
 
 class Tasks(unittest.TestCase):
+    def test_handoff_accepts_only_nonwriting_destination(self):
+        for suffix in (
+            "in Another, type hello",
+            "in A terminal, scroll down",
+            "in Other, send email",
+        ):
+            with self.assertRaises(ValueError):
+                tasks.parse('Type "Tulips" then ' + suffix)
+
     def test_spoken_literal_has_explicit_end(self):
         self.assertEqual(tasks.parse("Where do I write a note?").field, "note")
         self.assertEqual(

@@ -27,6 +27,7 @@ FILES = {
     "Start.cmd",
     "start.sh",
     "desktop_control/access_windows.ps1",
+    "desktop_control/ocr_windows.ps1",
     *(
         f"desktop_control/{name}.py"
         for name in (
@@ -42,6 +43,7 @@ FILES = {
             "guide",
             "hotkey",
             "instance",
+            "preferences",
             "speech",
             "suggest",
             "tasks",
@@ -63,6 +65,7 @@ FILES = {
             "tasks",
             "identity",
             "instance",
+            "preferences",
             "voice",
             "watch",
             "worker",

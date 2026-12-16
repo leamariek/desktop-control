@@ -49,19 +49,50 @@ def plain(text):
     return bool(text.strip() and re.fullmatch(r"[a-z0-9 ,.\-]{1,60}", text))
 
 
-def find_word(tsv, word, width, height):
-    hits = []
+def find_word(tsv, word, width, height, *, windows_ocr=False):
+    """Require one unambiguous contiguous phrase on a single recognized line."""
+    query = word.casefold().split()
+    if not query or len(query) > 12:
+        return None
+    hits, sequence = [], []
+    previous = None
     for row in csv.DictReader(io.StringIO(tsv), delimiter="\t", quoting=csv.QUOTE_NONE):
         try:
-            if (
-                row["text"].casefold() != word.strip().casefold()
-                or not float(row["conf"]) >= 80
-            ):
+            line = tuple(
+                row.get(key) for key in ("page_num", "block_num", "par_num", "line_num")
+            )
+            if line != previous or not line[-1]:
+                sequence.clear()
+            previous = line
+            if not windows_ocr and not 80 <= float(row["conf"]) <= 100:
+                sequence.clear()
                 continue
             x, y, w, h = (int(row[k]) for k in ("left", "top", "width", "height"))
-            if 0 <= x < x + w <= width and 0 <= y < y + h <= height:
-                hits.append((x + w // 2, y + h // 2))
+            if not (0 <= x < x + w <= width and 0 <= y < y + h <= height):
+                sequence.clear()
+                continue
+            if sequence:
+                _, left, top, right, bottom = sequence[-1]
+                if (
+                    x <= left
+                    or x - right > 3 * max(h, bottom - top)
+                    or min(bottom, y + h) <= max(top, y)
+                ):
+                    sequence.clear()
+            sequence.append((row["text"].casefold(), x, y, x + w, y + h))
+            sequence = sequence[-len(query) :]
+            if [i[0] for i in sequence] == query:
+                hits.append(
+                    (
+                        (sequence[0][1] + sequence[-1][3]) // 2,
+                        (min(i[2] for i in sequence) + max(i[4] for i in sequence))
+                        // 2,
+                    )
+                )
+                if len(hits) > 1:
+                    return None
         except (KeyError, ValueError, TypeError, AttributeError):
+            sequence.clear()
             continue
     return hits[0] if len(hits) == 1 else None
 
@@ -485,12 +516,42 @@ def unchanged(before, current, for_text=False, typing=False):
 
 
 def tesseract_path():
+    configured = os.environ.get("DESKTOP_CONTROL_TESSERACT")
+    if configured:
+        exe = Path(configured)
+        if exe.is_absolute() and exe.is_file() and os.access(exe, os.X_OK):
+            return str(exe)
+        return None
     exe = Path(
         "C:/Program Files/Tesseract-OCR/tesseract.exe"
         if os.name == "nt"
         else "/usr/bin/tesseract"
     )
     return str(exe) if exe.is_file() and os.access(exe, os.X_OK) else None
+
+
+def ocr_command():
+    exe = tesseract_path()
+    if exe:
+        return exe, ["stdin", "stdout", "-l", "eng", "--psm", "11", "tsv"], False
+    if os.name == "nt":
+        shell = (
+            Path(os.environ["SystemRoot"])
+            / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        )
+        worker = Path(__file__).with_name("ocr_windows.ps1")
+        if shell.is_file() and worker.is_file():
+            return (
+                str(shell),
+                [
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    worker.read_text("utf-8"),
+                ],
+                True,
+            )
+    return None
 
 
 class Guide(W.QWidget):
@@ -507,6 +568,7 @@ class Guide(W.QWidget):
         self.native, self.action, self.review, self.ocr = None, None, None, None
         self.baseline = None
         self.pending_capture = False
+        self.ocr_mark = False
         self.setWindowTitle("Desktop Guide")
         self.setWindowFlags(
             Q.Qt.Window | Q.Qt.FramelessWindowHint | Q.Qt.WindowStaysOnTopHint
@@ -594,7 +656,7 @@ class Guide(W.QWidget):
                 lambda: self.forward(self.request.text())
             )
             request_row.addWidget(self.request)
-            self.microphone = Glyph(self, "mic", "Speak a request (Ctrl+D)")
+            self.microphone = Glyph(self, "mic", "Start live voice (Ctrl+Shift+D)")
             self.microphone.clicked.connect(lambda: self.forward(None))
             self.microphone.setEnabled(bool(bar.speech))
             request_row.addWidget(self.microphone)
@@ -611,7 +673,7 @@ class Guide(W.QWidget):
                     )
                 )
             home.addWidget(label("Screen capture is off. Press Esc to stop."))
-            self.voice_shortcut = W.QShortcut(G.QKeySequence("Ctrl+D"), self)
+            self.voice_shortcut = W.QShortcut(G.QKeySequence("Ctrl+Shift+D"), self)
             self.voice_shortcut.activated.connect(lambda: self.forward(None))
         self.inspector = W.QWidget()
         layout.addWidget(self.inspector)
@@ -644,9 +706,13 @@ class Guide(W.QWidget):
         self.zoom.setFixedSize(132, 58)
         self.point = button("Show pin", self.show_marker)
         row(self.position, self.point, self.zoom)
-        self.word, self.text = (
-            Entry("Find one visible word"),
-            Entry("Plain text  •  a–z, digits, spaces, commas, periods, hyphens"),
+        self.word = W.QLineEdit()
+        self.word.setAccessibleName("Find text in the captured frame")
+        self.word.setMaxLength(100)
+        self.word.returnPressed.connect(self.locate)
+        enable_menu(self.word)
+        self.text = Entry(
+            "Plain text  •  a–z, digits, spaces, commas, periods, hyphens"
         )
         self.find = button("Find locally", self.locate)
         self.click = button("Review click", lambda: self.prepare(False))
@@ -723,7 +789,7 @@ class Guide(W.QWidget):
         panel.raise_()
         panel.activateWindow()
         if text is None:
-            panel.listen()
+            panel.toggle_live()
         else:
             panel.field.setText(text)
             panel.safe(panel.submit)
@@ -758,21 +824,32 @@ class Guide(W.QWidget):
         self.live.setText("Freeze" if self.stream.isActive() else "Live preview")
         idle = idle and not self.stream.isActive()
         image = not self.canvas.image.isNull()
-        can_act = idle and self.native is not None and bool(self.canvas.pin)
+        can_act = (
+            idle
+            and self.native is not None
+            and bool(self.canvas.pin)
+            and not self.ocr_mark
+        )
         self.start.setEnabled(idle)
         self.canvas.setEnabled(idle)
-        ocr_available = bool(tesseract_path())
+        ocr_available = bool(ocr_command())
         self.word.setEnabled(idle and image and ocr_available)
         self.word.setPlaceholderText(
-            "Find one visible word" if ocr_available else "Local OCR unavailable"
+            "Find a visible word or phrase"
+            if ocr_available
+            else "Local OCR unavailable"
         )
         self.text.setEnabled(can_act)
         self.find.setEnabled(idle and image and ocr_available)
-        self.find.setToolTip(
-            "Requires a local Tesseract installation with English trained data."
-        )
+        self.find.setToolTip("Find text using local OCR. No click or typing.")
         self.click.setEnabled(can_act)
-        self.point.setEnabled(can_act)
+        preview_pin = (
+            idle
+            and image
+            and bool(self.canvas.pin)
+            and self.scope.currentData() == "primary"
+        )
+        self.point.setEnabled(preview_pin)
         self.type_button.setEnabled(can_act)
         self.up.setEnabled(can_act)
         self.down.setEnabled(can_act)
@@ -783,9 +860,9 @@ class Guide(W.QWidget):
             self.text,
             self.up,
             self.down,
-            self.point,
         ):
             control.setVisible(self.native is not None)
+        self.point.setVisible(preview_pin or self.native is not None)
         for control in (self.word, self.find):
             control.setVisible(ocr_available)
 
@@ -810,6 +887,7 @@ class Guide(W.QWidget):
             job.waitForFinished(1000)
             job.deleteLater()
         self.canvas.image = G.QImage()
+        self.ocr_mark = False
         self.canvas.pin = None
         self.canvas.update()
         self.zoom.clear()
@@ -964,6 +1042,7 @@ class Guide(W.QWidget):
         ):
             return
         self.marker.hide()
+        self.ocr_mark = False
         if self.native:
             if not self.eligible():
                 self.finish("Display changed. Capture again.")
@@ -987,26 +1066,48 @@ class Guide(W.QWidget):
             self.action
             or self.review
             or self.ocr
-            or not self.native
             or not self.canvas.pin
-            or not self.eligible()
+            or self.scope.currentData() != "primary"
+            or self.stream.isActive()
         ):
             return
-        self.marker.show_at(*(v // self.scale for v in self.canvas.pin))
+        if not self.native:
+            app = W.QApplication.instance()
+            screen = app.primaryScreen()
+            if (
+                app.platformName() not in ("windows", "xcb")
+                or len(app.screens()) != 1
+                or screen is not self.screen_ref
+                or screen.geometry().topLeft() != Q.QPoint(0, 0)
+                or screen.geometry().size() * screen.devicePixelRatio()
+                != self.canvas.image.size()
+            ):
+                self.status.setText(
+                    "Check the pin in the preview. Desktop alignment is unavailable."
+                )
+                return
+            self.scale = screen.devicePixelRatio()
+        elif not self.eligible():
+            return
+        self.marker.show_at(*(round(v / self.scale) for v in self.canvas.pin))
         self.status.setText("Desktop pin visible for 3 seconds. No input requested.")
 
     def locate(self):
-        exe = tesseract_path()
+        command = ocr_command()
         query = self.word.text().strip()
-        if not query or not exe or self.ocr or self.canvas.image.isNull():
+        if self.stream.isActive() or self.review or self.action or self.pending_capture:
+            return
+        if not query or not command or self.ocr or self.canvas.image.isNull():
             self.status.setText(
-                "Enter one visible word. Local English Tesseract must be installed."
+                "Capture a frame and enter a short phrase for local search."
             )
             return
+        exe, args, native_ocr = command
         self.canvas.pin = None
+        self.marker.hide()
         self.canvas.update()
         self.zoom.clear()
-        self.status.setText("Finding a unique high-confidence word locally…")
+        self.status.setText("Searching this frame locally…")
         job = self.ocr = Q.QProcess(self)
         self.sync()
 
@@ -1024,12 +1125,21 @@ class Guide(W.QWidget):
                 job.waitForFinished(1000)
             job.deleteLater()
             hit = find_word(
-                output, query, self.canvas.image.width(), self.canvas.image.height()
+                output,
+                query,
+                self.canvas.image.width(),
+                self.canvas.image.height(),
+                windows_ocr=native_ocr,
             )
             if hit:
                 self.pin(hit)
+                self.ocr_mark = True
                 self.status.setText(
-                    "Word marked. Check the pin visually before any action."
+                    "Text marked for guidance only. Select a point manually to review input."
+                )
+            elif not success:
+                self.status.setText(
+                    "Local recognition failed. Check the OCR engine and installed languages."
                 )
             else:
                 self.status.setText(
@@ -1050,7 +1160,7 @@ class Guide(W.QWidget):
         limits.setSingleShot(True)
         limits.timeout.connect(lambda: end(False))
         limits.start(12000)
-        job.start(exe, ["stdin", "stdout", "-l", "eng", "--psm", "11", "tsv"])
+        job.start(exe, args)
         job.write(buf.data())
         job.closeWriteChannel()
 
@@ -1099,6 +1209,11 @@ class Guide(W.QWidget):
         return state, matches, frame
 
     def prepare(self, typing, wheel=0):
+        if self.ocr_mark or self.ocr:
+            self.status.setText(
+                "Text matches are guidance only. Select a point manually."
+            )
+            return
         if self.marker.isVisible():
             self.status.setText("Wait for the pin to disappear before reviewing input.")
             return

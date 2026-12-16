@@ -75,6 +75,10 @@ def runtime_env(folder):
     if sys.platform == "linux" and libs.is_dir() and not libs.is_symlink():
         paths = [str(libs), env.get("LD_LIBRARY_PATH", "")]
         env["LD_LIBRARY_PATH"] = os.pathsep.join(p for p in paths if p)
+    ocr = folder / "ocr"
+    if sys.platform == "linux" and (ocr / "tesseract").is_file():
+        env["DESKTOP_CONTROL_TESSERACT"] = str(ocr / "tesseract")
+        env["TESSDATA_PREFIX"] = str(ocr / "tessdata")
     settings = folder / "speech.json"
     if sys.platform == "win32" and settings.is_file():
         values = json.loads(settings.read_text("utf-8"))
@@ -105,7 +109,16 @@ def verify(root, commit):
     )
 
 
-def install(root, directory, wheelhouse, *, voice=False, qt_libs=None, bridge=None):
+def install(
+    root,
+    directory,
+    wheelhouse,
+    *,
+    voice=False,
+    qt_libs=None,
+    bridge=None,
+    ocr_prefix=None,
+):
     import shutil
 
     require(not root.is_symlink(), "Unexpected link at installation root")
@@ -136,6 +149,33 @@ def install(root, directory, wheelhouse, *, voice=False, qt_libs=None, bridge=No
                 ):
                     if (qt_libs / name).is_file():
                         shutil.copyfile(qt_libs / name, libraries / name)
+            if ocr_prefix:
+                require(sys.platform == "linux", "Use native Windows OCR on Windows.")
+                ocr = folder / "ocr"
+                data = ocr / "tessdata"
+                (data / "configs").mkdir(parents=True)
+                shutil.copy(ocr_prefix / "bin/tesseract", ocr / "tesseract")
+                source = ocr_prefix / "share/tesseract-ocr/5/tessdata"
+                for name in ("eng.traineddata", "configs/tsv"):
+                    shutil.copyfile(source / name, data / name)
+                libraries = folder / "qt-libs"
+                libraries.mkdir(exist_ok=True)
+                for lib in (
+                    "libarchive.so.13",
+                    "libgif.so.7",
+                    "libleptonica.so.6",
+                    "libtesseract.so.5",
+                ):
+                    src = ocr_prefix / "lib/x86_64-linux-gnu" / lib
+                    if src.is_file():
+                        shutil.copyfile(src, libraries / lib)
+                subprocess.run(
+                    [ocr / "tesseract", "--version"],
+                    env=runtime_env(folder),
+                    check=True,
+                    timeout=10,
+                    stdout=subprocess.DEVNULL,
+                )
             if bridge:
                 distro, linux_python = bridge
                 require(
@@ -188,6 +228,11 @@ def main():
     setup.add_argument("candidate", type=Path)
     setup.add_argument("--wheelhouse", type=Path)
     setup.add_argument(
+        "--ocr-prefix",
+        type=Path,
+        help="Trusted local Tesseract 5 prefix (Linux x86-64)",
+    )
+    setup.add_argument(
         "--qt-libs", type=Path, help="Local Linux Qt client library folder"
     )
     group = setup.add_mutually_exclusive_group()
@@ -215,6 +260,7 @@ def main():
                 voice=options.voice,
                 qt_libs=options.qt_libs,
                 bridge=options.wsl_voice,
+                ocr_prefix=options.ocr_prefix,
             ),
         )
         return 0

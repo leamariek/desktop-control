@@ -4,7 +4,7 @@
 
 **First release milestone** — Prove that the standalone package runs independently, that every supported launcher starts the same package, and that a user can redirect a two-step task without repeating the first step.
 
-This is the product roadmap. The [README](README.md) describes current behavior. Items below are proposed until their checks pass. Baseline reviewed December 16, 2026 at commit `8e672f9` (0.1.2). The first development candidate adds a build recipe, diagnostics, field guidance and a reviewed two-step workflow. Full release qualification and migration remain open.
+This is the product roadmap. The [README](README.md) describes current behavior. Items below are proposed until their checks pass. Baseline reviewed December 16, 2026 at commit `8e672f9` (0.1.2). The development builds include the independent installer, diagnostics, interrupted two-step workflow, field guidance, live voice, settings and synthetic native application checks. Full release qualification and migration remain open.
 
 ## One source of truth
 
@@ -38,7 +38,7 @@ The [Skydive guide](https://learn.chatgpt.com/docs/features/skydive) and [Mac co
 **Owner** — Release maintainer. This blocks the next release.
 
 1. Inventory all launchers, version declarations, copies of the controller and existing archive producers. Record which process each shortcut actually starts. Keep the last working installation available for rollback.
-2. Consolidate version lookup. Today `pyproject.toml` and `desktop_control/__init__.py` both contain a version literal. Add a build identity to `--diagnose` without opening a microphone or screen. Mark unbuilt source runs as development.
+2. Consolidate version lookup. Version 0.1.2 had duplicate literals. Current candidates derive the version from `pyproject.toml` and installed metadata. Add a build identity to `--diagnose` without opening a microphone or screen. Mark unbuilt source runs as development.
 3. Put the build recipe, dependency constraints, source file checks and test jobs in this repository. Start with an isolated Python wheel and versioned source archive. Verify that the wheel includes the Windows helper. Smoke-test the GUI entry point, `python -m desktop_control` and diagnostics from outside the checkout.
 4. Build from the same reviewed commit on each platform. Produce one manifest, verify hashes and retain the previous manifest. Retire other release writers and links to unversioned archives. Never reconstruct this package by extracting code from another application.
 
@@ -110,4 +110,8 @@ Apply these proposed criteria to each supported configuration.
 - Run the existing suite plus new regression tests. Verify the packaged installation and the rollback procedure. Record commit, version, artifact hashes and platform results together.
 - Publish only after explicit release approval. Update all distribution links to that verified release.
 
-**Next work item** — Prove package identity from a clean build, inventory the existing launcher behavior and add the failing correction tests. Keep the existing installation available until the migration checks pass.
+## Engineering checkpoint · December 16
+
+The candidate installer builds from one clean commit, verifies installed package bytes, checks the GUI entry point and prevents a second build from taking over. Temporary installations passed the rollback and damaged-wheel rejection checks. The typed correction, one-step text undo, display setting and two-window tests use isolated processes. Recheck them on each new build. The voice test uses generated speech. A visual text match cannot authorize input.
+
+**Next work item** — Validate the physical microphone with the user and test the installed bar in an ordinary editor with a disposable document. Record unsupported controls. Verify the optional integration path and preserve drafts before switching existing shortcuts. Complete the remaining login, display, power-state, browser, office and native Linux checks before expanding support claims.

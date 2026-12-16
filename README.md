@@ -12,7 +12,9 @@ Choose a disposable window that exposes an empty Note field and tabs for Setting
 2. Enter **Put "Tulips" there, then open Settings.** Check the destination and confirm the text. After exact readback, the bar presents the tab for a separate review.
 3. Before confirming, enter **Actually, open Preview instead.** The old review is canceled. Confirm Preview.
 
-You can also start with **Type in Note: "Tulips" then open Settings** or **Open the Settings tab and scroll down**. Use quotes around text containing instructions. Ambiguous unquoted sequences ask for clarification. This grammar supports two steps in one selected window.
+You can also start with **Type in Note: "Tulips" then open Settings** or **Open the Settings tab and scroll down**. Use quotes around text containing instructions. Ambiguous unquoted sequences ask for clarification.
+
+For a second window, try **In Garden notes, type in Note: "Tulips" then in Presentation, open Preview**. Use exact window titles. After the first edit is verified, choose Continue to inspect the next window. The destination supports only reviewed tab selection or scrolling. No text transfers between windows. Esc cancels the switch.
 
 Stop during the second review to pause. Within two minutes choose the same window, type **Resume**, then review again. The local checkpoint holds only a fingerprint of the target, a direction and an expiration time. Resuming consumes it even if the check fails. It cannot repeat a write. If you interrupt an action in flight, inspect the application before retrying.
 
@@ -52,6 +54,12 @@ On a minimal Ubuntu desktop or WSLg session, Qt's XCB plugin may also require `l
 
 Choose one window. **What can I do here?** refreshes its available controls. Select a row, use Tab and Enter, or say **Show two**. The bar locates the control and asks you to review a separate command before changing it. Temporary numbers appear on supported single displays. Use **More controls** for the next page and **Clear marks** to dismiss. Targets are checked again before use.
 
+**Where do I turn on dark mode?** finds the named checkbox if the selected app exposes it. Follow with **Turn it on** or **Turn it off**. The bar checks the original state and verifies the requested final state. This is limited to checkboxes named Dark mode, Show grid, Wrap text, Line numbers and Show ruler. It does not change unrelated settings.
+
+Press **Ctrl+,** or right-click the command field and choose Settings. **Guidance only** disables desktop changes, including the optional manual pointer mode. You can also choose the summon key for the next launch, pause listening after 5, 10 or 20 seconds of silence, hide numbered labels, and use an opaque command bar. Preferences are local.
+
+**Ctrl+G → Inspect screen** lets you select the bar or the primary display. Capture a frame or freeze a preview before searching for a short phrase. Only an unambiguous match on one line gets a pin. OCR matches are guidance only. Windows uses its installed OCR language when Tesseract is unavailable. Linux supports Tesseract with English data. Set `DESKTOP_CONTROL_TESSERACT` to a local executable or stage a trusted Linux x86-64 Tesseract 5 installation with `--ocr-prefix <prefix>`. Use a prefix containing the bin, lib and share directories.
+
 **Watch this window** follows changes to eligible controls for up to a minute, without capturing screen pixels. It uses accessibility information and reports changes to the control list, layout or scroll position. Typing, starting a new command, dismissing the view or leaving the bar stops the watch. A list of controls cannot explain every change in a document.
 
 **Guide me to the preferences** can suggest a Settings tab by its name. The built-in vocabulary works offline. To try additional semantic matches with an already installed local Ollama `nomic-embed-text:latest` model, set `DESKTOP_CONTROL_LOCAL_GUIDE=1`. Only an explicit **Guide me** or **Help me find** request that needs a fallback sends the question and up to 32 eligible control labels and roles to `127.0.0.1:11434`. Labels can contain private information. Enable this only with a trusted local service. No model is downloaded. A suggestion never authorizes an action.
@@ -85,6 +93,7 @@ Replacement and undo require an unchanged field, window, position and exact text
 | Ctrl+Shift+Space | Alternate Windows shortcut when available |
 | Ctrl+Shift+W | Choose a window while the bar has focus |
 | Ctrl+G | Open Desktop Guide |
+| Ctrl+, | Open local settings |
 | Ctrl+D | Dictate a request when local speech is configured |
 | Ctrl+Shift+D | Start or mute a live local voice session |
 | Esc | Stop the current operation in the bar or guide |
@@ -94,7 +103,7 @@ On Windows, summon the bar from a different application and select **Use this wi
 
 ## Live voice
 
-Choose a window, then click the microphone or press **Ctrl+Shift+D**. Wait for “Listening…” before speaking. Use **Ctrl+Shift+D** again or click the waveform to mute. Typing, losing focus, minimizing or pressing Esc also ends listening. The bar pauses after ten seconds of silence and rejects continuous utterances longer than fifteen seconds.
+Choose a window, then click the microphone or press **Ctrl+Shift+D**. Wait for “Listening…” before speaking. Use **Ctrl+Shift+D** again or click the waveform to mute. Typing, losing focus, minimizing or pressing Esc also ends listening. The default silence timeout is ten seconds. The bar rejects continuous utterances longer than fifteen seconds.
 
 The live session uses Qt's default 16 kHz mono input. Interim captions do not execute commands. The completed phrase can locate a control or open a review. Confirm changes by keyboard or button. Entering another phrase during review cancels the previous proposal. If an action was already in flight, check for partial changes before continuing.
 

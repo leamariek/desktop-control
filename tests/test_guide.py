@@ -164,6 +164,80 @@ class GuideTests(unittest.TestCase):
         ]:
             self.assertIsNone(guide.find_word(header + rows, "target", 100, 100))
 
+    def test_phrase_must_be_consecutive_and_unique(self):
+        header = "line_num\ttext\tconf\tleft\ttop\twidth\theight\n"
+        first = "1\tProject\t91\t10\t20\t30\t18\n"
+        second = "1\tSettings\t92\t48\t20\t50\t18\n"
+        query = "project SETTINGS"
+        self.assertEqual(
+            guide.find_word(header + first + second, query, 200, 100), (54, 29)
+        )
+        for rows in [
+            first + second.replace("1\t", "2\t", 1),
+            first + second.replace("92", "53"),
+            first + second.replace("48", "143"),
+            first + second.replace("20", "42"),
+            (first + second) * 2,
+        ]:
+            self.assertIsNone(guide.find_word(header + rows, query, 200, 100))
+
+    def test_text_mark_never_arms_input(self):
+        ui = self.panel()
+        ui.ocr_mark = True
+        ui.native = Mock()
+        ui.sync()
+        self.assertFalse(ui.click.isEnabled())
+        with patch.object(ui, "sample") as sample:
+            ui.prepare(False)
+            ui.prepare(True)
+            ui.prepare(False, 1)
+            sample.assert_not_called()
+        self.assertIsNone(ui.review)
+        ui.clear()
+        self.assertFalse(ui.ocr_mark)
+
+    def test_synthetic_phrase_recognized_if_installed(self):
+        import os
+        from pathlib import Path
+
+        if not guide.ocr_command():
+            self.skipTest("Optional OCR engine unavailable.")
+        ui = self.panel()
+        image = self.image(720, 140)
+        painter = guide.G.QPainter(image)
+        font = guide.G.QFont()
+        if os.name == "nt":
+            # Offscreen Windows Qt has no system font database by default.
+            ttf = Path(os.environ["SystemRoot"]) / "Fonts" / "arial.ttf"
+            if not ttf.is_file():
+                painter.end()
+                self.skipTest("Synthetic Windows font unavailable")
+            identifier = guide.G.QFontDatabase.addApplicationFontFromData(
+                ttf.read_bytes()
+            )
+            self.addCleanup(guide.G.QFontDatabase.removeApplicationFont, identifier)
+            font.setFamily("Arial")
+        font.setPixelSize(44)
+        painter.setFont(font)
+        painter.drawText(image.rect(), guide.Q.Qt.AlignCenter, "Project Settings")
+        painter.end()
+        self.assertNotEqual(image, self.image(720, 140))
+        ui.canvas.image = image
+        ui.word.setText("project settings")
+        ui.locate()
+        for _ in range(650):
+            if not ui.ocr:
+                break
+            QTest.qWait(20)
+        self.assertIsNone(ui.ocr)
+        self.assertTrue(ui.ocr_mark, ui.status.text())
+        x, y = ui.canvas.pin
+        self.assertLess(abs(x - 360), 20)
+        self.assertLess(abs(y - 70), 20)
+        self.assertFalse(ui.click.isEnabled())
+        ui.clear()
+        self.assertTrue(ui.canvas.image.isNull())
+
     def image(self, w=112, h=64):
         image = guide.G.QImage(w, h, guide.G.QImage.Format_RGB32)
         image.fill(guide.G.QColor("white"))

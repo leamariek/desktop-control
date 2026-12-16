@@ -19,6 +19,7 @@ class Segmenter:
     FRAME = 640  # 16 kHz mono int16
 
     def __init__(self):
+        self.silence_seconds = 10
         self.pending = bytearray()
         self.audio = bytearray()
         self.speaking = False
@@ -41,7 +42,7 @@ class Segmenter:
                     self.speaking = True
                     self.frames = self.quiet = 0
                     yield "start", b""
-                elif self.frames >= 500:
+                elif self.frames >= 50 * self.silence_seconds:
                     yield "idle", b""
                     return
                 else:
@@ -196,7 +197,9 @@ class LiveVoice(Q.QObject):
             if not self.process:
                 return
             if kind == "idle":
-                self.end("Voice off after ten seconds of silence.")
+                self.end(
+                    f"Voice off after {self.segmenter.silence_seconds} seconds of silence."
+                )
             elif kind == "limit":
                 self.end("Voice off. Try a shorter request.")
             elif kind == "start":

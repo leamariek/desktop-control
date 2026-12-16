@@ -6,16 +6,20 @@ from desktop_control.capsule import Capsule
 from desktop_control.glass import style_menu
 from . import access, tasks, controls, badges, suggest
 from .watch import Watch
+from .preferences import Preferences, PreferencesDialog
 
 
 class Desktop(Capsule):
     ready = Q.pyqtSignal(int, object, object)
 
-    def __init__(self, *args, checkpoint=None, **kwargs):
+    def __init__(self, *args, checkpoint=None, settings_path=None, **kwargs):
+        self.settings_path = settings_path
+        self.preferences = Preferences.load(settings_path)
         self.checkpoint = checkpoint
         self.foreground_ref = None
         self.resumable = False
         self.last_write = None
+        self.handoff = None
         self.selected = None
         self.review = None
         self.pointed = None
@@ -37,12 +41,45 @@ class Desktop(Capsule):
         self.expiry.start(400)
         self.window_key = W.QShortcut("Ctrl+Shift+W", self)
         self.window_key.activated.connect(self.choose)
+        self.settings_key = W.QShortcut("Ctrl+,", self)
+        self.settings_key.activated.connect(self.settings)
+        self.apply_appearance()
         W.QApplication.instance().applicationStateChanged.connect(self.focus_changed)
         from desktop_control.hotkey import register_hotkey
 
         self.alternate = register_hotkey(
             W.QApplication.instance(), "Ctrl+Shift+Space", self.shortcut_summon
         )
+
+    def apply_appearance(self):
+        self.field.setPlaceholderText(
+            "Ask for guidance" if self.preferences.guidance_only else "Enter a command"
+        )
+        self.update()
+
+    def settings(self):
+        self.cancel_current()
+        dialog = PreferencesDialog(self, self.preferences)
+        if dialog.exec_() == W.QDialog.Accepted:
+            settings = dialog.values()
+            try:
+                settings.save(self.settings_path)
+            except OSError:
+                self.display("Could not save settings. Previous choices are unchanged.")
+            else:
+                changed = settings.shortcut != self.preferences.shortcut
+                self.preferences = settings
+                self.apply_appearance()
+                status = (
+                    "Guidance only. Actions disabled."
+                    if settings.guidance_only
+                    else "Every change requires confirmation."
+                )
+                if changed:
+                    status += " Restart to use the new shortcut."
+                self.display(status, heading="Settings saved")
+        dialog.deleteLater()
+        self.field.setFocus()
 
     def listen(self):
         self.end_watch()
@@ -51,6 +88,9 @@ class Desktop(Capsule):
         super().listen()
 
     def submit(self):
+        if self.handoff and not self.field.text().strip() and self.info.isVisible():
+            self.continue_handoff(self.handoff)
+            return
         # Enter can only confirm an already visible, reviewed action.
         if (
             self.review
@@ -135,11 +175,15 @@ class Desktop(Capsule):
             self.end_watch("Watching paused. Choose the window again to restart.")
             self.clear_marks()
         if state != Q.Qt.ApplicationActive and (
-            self.review or self.applying or self.live
+            self.review or self.applying or self.live or self.handoff
         ):
             self.cancel_current()
 
     def expire(self):
+        if self.handoff and self.handoff[1] <= time.monotonic():
+            self.cancel_current()
+            self.display("Window switch expired. The first step was verified.")
+            return
         if self.last_write and self.last_write[1] <= time.monotonic():
             self.last_write = None
         if not self.watching and self.catalog and self.catalog[2] <= time.monotonic():
@@ -168,6 +212,7 @@ class Desktop(Capsule):
         self.clear_info()
 
     def clear_info(self):
+        self.handoff = None
         if self.resumable:
             self.resumable = False
             self.checkpoint.clear()
@@ -190,6 +235,7 @@ class Desktop(Capsule):
             self.picker.close()
             self.picker = None
         super().stop_work()
+        self.apply_appearance()
         if interrupted:
             self.display(
                 "Stopped. Check the selected window for a partial result before retrying."
@@ -248,6 +294,7 @@ class Desktop(Capsule):
 
     def dispatch(self, text):
         self.end_watch()
+        self.handoff = None
         text = re.sub(
             r"^(?:please |(?:can|could|would) you (?:please )?)",
             "",
@@ -291,11 +338,7 @@ class Desktop(Capsule):
             "watch for changes",
         }:
             if not self.selected or time.monotonic() >= self.until:
-                self.display(
-                    "Choose a window, then ask to watch it.",
-                    "Choose window",
-                    self.choose,
-                )
+                self.choose(text)
                 return
             self.field.clear()
             self.until = time.monotonic() + 120
@@ -314,11 +357,7 @@ class Desktop(Capsule):
         )
         if guidance:
             if not self.selected or self.until <= time.monotonic():
-                self.display(
-                    "Choose a window first, then ask for guidance.",
-                    "Choose window",
-                    self.choose,
-                )
+                self.choose(text)
                 return
             self.suggest_control(guidance[1])
             return
@@ -349,8 +388,11 @@ class Desktop(Capsule):
             self.find_control(expected=catalog[1][number])
             return
         query = controls.question(text)
-        if query and self.selected and self.until > time.monotonic():
-            self.find_control(query=query)
+        if query:
+            if self.selected and self.until > time.monotonic():
+                self.find_control(query=query)
+            else:
+                self.choose(text)
             return
         if t == "resume":
             self.field.clear()
@@ -373,12 +415,6 @@ class Desktop(Capsule):
             re.I,
         )
         use = re.fullmatch(r"(?:use|control|choose|switch to) (.{1,110}?)", text, re.I)
-        question = re.fullmatch(
-            r"(?:where is|where's|find|show me) (.{1,74} tab)[.?!]?", text, re.I
-        )
-        if question:
-            text = "Highlight " + question[1]
-            t = text.casefold()
         if scoped:
             try:
                 tasks.parse(scoped[2])
@@ -387,9 +423,25 @@ class Desktop(Capsule):
                 return
             self.choose(scoped[2], scoped[1])
             return
+        option = re.fullmatch(r"(?:turn|switch) it (on|off)", t)
+        if option:
+            if (
+                not isinstance(previous, tasks.Field)
+                or previous.item["kind"] != "toggle"
+                or previous.window != self.selected
+                or previous.expires <= time.time()
+                or self.until <= time.monotonic()
+            ):
+                self.display("Locate the display setting first.")
+                return
+            self.prepare(
+                tasks.Plan(f"Turn {option[1]} {previous.item['name']}"), previous.item
+            )
+            return
         if t.startswith("put "):
             if (
                 not isinstance(previous, tasks.Field)
+                or previous.item["kind"] != "type"
                 or previous.window != self.selected
                 or time.time() >= previous.expires
                 or time.monotonic() >= self.until
@@ -431,7 +483,7 @@ class Desktop(Capsule):
         elif use:
             self.choose("", use[1])
         elif re.match(
-            r"^(?:click|type|write|scroll|press|open|highlight|show me|find|where is|where do i)\b",
+            r"^(?:click|type|write|scroll|press|open|highlight|show me|find|where is|where do i|turn|switch)\b",
             t,
         ):
             try:
@@ -487,6 +539,8 @@ class Desktop(Capsule):
         super().edited(text)
 
     def live_began(self):
+        if self.live is None or self.sender() is not self.live:
+            return
         self.end_watch()
         if self.request_cancel is not None and not self.applying:
             # Supersede a read-only probe without dropping the newly spoken correction.
@@ -500,12 +554,16 @@ class Desktop(Capsule):
         super().toggle_live()
 
     def watch_update(self, items, summary):
-        if self.sender() is self.watching and self.watching.window == self.selected:
+        if (
+            self.watching
+            and self.sender() is self.watching
+            and self.watching.window == self.selected
+        ):
             self.clear_marks()
             self.show_controls(items, status=summary)
 
     def watch_stopped(self, message):
-        if self.sender() is not self.watching:
+        if not self.watching or self.sender() is not self.watching:
             return
         self.watching.deleteLater()
         self.watching = None
@@ -589,7 +647,8 @@ class Desktop(Capsule):
             choices=rows,
             select=lambda number: self.dispatch(f"Show {number}"),
         )
-        self.labels.show(page)
+        if self.preferences.labels:
+            self.labels.show(page)
 
     def find_control(self, query=None, expected=None):
         target = self.selected
@@ -630,9 +689,10 @@ class Desktop(Capsule):
             return
         self.pointed = review
         pt = badges.logical_point(review.item)
-        if pt is not None:
+        if pt is not None and self.preferences.labels:
             self.marker.show_at(pt.x(), pt.y())
         hint = {
+            "toggle": "Say “Turn it off” or “Turn it on” to review a change.",
             "type": "Say “Put” followed by your text and “there”.",
             "tab": "Say “Open it” to review this tab.",
             "click": "Say “Click it” to review this button.",
@@ -677,13 +737,15 @@ class Desktop(Capsule):
                 self.select(targets[0], request)
                 return
         if not targets:
-            self.field.setText(request)
+            self.field.setText(
+                f"In {title}, {request}" if title and request else request
+            )
             self.display(
                 "No matching window. Check the exact title or choose another window."
                 if title
                 else "No compatible windows. Open an accessible app and try again.",
-                "Choose window",
-                lambda: self.choose(request),
+                "Check again" if title else "Choose window",
+                lambda: self.choose(request, title),
             )
             return
         generation = self.generation
@@ -714,11 +776,8 @@ class Desktop(Capsule):
     def select(self, target, request=""):
         self.selected = target
         self.until = time.monotonic() + 120
-        if request == "show controls":
-            self.list_controls()
-            return
         if request:
-            self.prepare(tasks.parse(request))
+            self.safe(lambda: self.dispatch(request))
         else:
             self.launch_job(lambda event: access.inspect(target, event), self.describe)
 
@@ -726,7 +785,7 @@ class Desktop(Capsule):
         if not items:
             self.selected = None
             self.display(
-                "No supported fields, tabs, navigation buttons or scroll bars here.",
+                "No supported controls are visible in this window.",
                 "Choose window",
                 self.choose,
             )
@@ -736,6 +795,12 @@ class Desktop(Capsule):
 
     def show_review(self, review, following="", continuation=False):
         if self.selected != review.window:
+            return
+        if self.preferences.guidance_only:
+            self.display(
+                "Guidance only is on. No change was made.",
+                heading=controls.label(review.item),
+            )
             return
         if self.checkpoint:
             self.checkpoint.clear()
@@ -747,6 +812,7 @@ class Desktop(Capsule):
         self.field.setFocus()
         label = review.item["name"] or "unnamed control"
         what = {
+            "toggle": "Turn on" if review.direction > 0 else "Turn off",
             "type": "Type “" + review.text + "”",
             "click": "Click once",
             "tab": "Select tab",
@@ -770,7 +836,8 @@ class Desktop(Capsule):
 
     def apply_review(self, review):
         if (
-            self.review is not review
+            self.preferences.guidance_only
+            or self.review is not review
             or self.selected != review.window
             or not self.isActiveWindow()
             or self.isMinimized()
@@ -790,6 +857,19 @@ class Desktop(Capsule):
             True,
         )
 
+    def continue_handoff(self, saved):
+        if (
+            saved is not self.handoff
+            or not self.isActiveWindow()
+            or self.busy()
+            or self.isMinimized()
+            or time.monotonic() >= saved[1]
+        ):
+            self.cancel_current()
+            return
+        self.handoff = None
+        self.choose(saved[0].command, saved[0].title)
+
     def done(self, review, result, following=""):
         kind = review.item["kind"]
         if kind == "type":
@@ -799,9 +879,22 @@ class Desktop(Capsule):
                 else None
             )
         if result == "verified" and following and review.window == self.selected:
+            if isinstance(following, tasks.Handoff):
+                # No values or authorization follow the user into the next window.
+                self.last_write = None
+                self.selected = None
+                saved = self.handoff = (following, time.monotonic() + 30)
+                self.display(
+                    f"First step verified. Inspect {following.title} to review the next action?\n{following.command}",
+                    "Continue",
+                    lambda: self.continue_handoff(saved),
+                    heading="Switch windows",
+                )
+                return
             self.prepare(tasks.Plan(following), continuation=True)
             return
         msg = {
+            "toggle": "Setting change requested. Check its state before retrying.",
             "type": "Text requested. Check the field before retrying.",
             "scroll": "Scroll requested. Check the position before retrying.",
             "click": "Click requested. Check the result in the window.",
@@ -809,6 +902,7 @@ class Desktop(Capsule):
         }[kind]
         if result == "verified":
             msg = {
+                "toggle": "Display setting verified.",
                 "type": "Edit undone."
                 if getattr(review, "undo", False)
                 else "Text verified.",

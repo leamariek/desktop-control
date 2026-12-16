@@ -17,6 +17,8 @@ def difference(old, new):
     appeared, gone = sum((after - before).values()), sum((before - after).values())
     if appeared or gone:
         return f"{appeared} newly available · {gone} no longer available"
+    if any(i.get("checked") != j.get("checked") for i, j in zip(old, new)):
+        return "A display setting changed"
     if old != new:
         return "Layout or scroll position changed"
     return ""

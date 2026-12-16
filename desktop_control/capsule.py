@@ -1,7 +1,7 @@
 """Compact floating command field. All effects are explicit and local."""
 
 import threading
-from .glass import style_menu, TOOLTIPS, ControlRow
+from .glass import style_menu, TOOLTIPS, ControlRow, ReviewLabel
 from PyQt5 import QtCore as Q, QtGui as G, QtWidgets as W
 
 
@@ -113,13 +113,13 @@ class Capsule(W.QWidget):
         col = W.QVBoxLayout(self.info)
         col.setContentsMargins(16, 15, 16, 14)
         col.setSpacing(9)
-        self.heading = W.QLabel()
+        self.heading = ReviewLabel()
         self.heading.setObjectName("heading")
         self.heading.setTextFormat(Q.Qt.PlainText)
         self.heading.setWordWrap(True)
         self.heading.hide()
         col.addWidget(self.heading)
-        self.note = W.QLabel()
+        self.note = ReviewLabel()
         self.note.setTextFormat(Q.Qt.PlainText)
         self.note.setWordWrap(True)
         self.note.setTextInteractionFlags(Q.Qt.TextSelectableByMouse)
@@ -187,6 +187,7 @@ class Capsule(W.QWidget):
             self.busy()
             or self.live is not None
             or getattr(self, "watching", None) is not None
+            or getattr(self, "handoff", None) is not None
             or getattr(self, "review", None) is not None
         )
         self.stop.setVisible(stoppable)
@@ -208,6 +209,9 @@ class Capsule(W.QWidget):
         self.info.setFixedWidth(width)
         self.note.setFixedWidth(width - 36)
         self.heading.setFixedWidth(width - 36)
+        for label in (self.note, self.heading):
+            if not label.isHidden():
+                label.setMinimumHeight(max(0, label.heightForWidth(label.width())))
         h = self.info.heightForWidth(width) if not self.info.isHidden() else 0
         if h > 0:
             h = max(h, self.info.sizeHint().height())
@@ -229,7 +233,11 @@ class Capsule(W.QWidget):
         g.setColorAt(0, G.QColor(255, 255, 255, 237))
         g.setColorAt(0.55, G.QColor(247, 247, 245, 218))
         g.setColorAt(1, G.QColor(255, 255, 253, 238))
-        p.setBrush(g)
+        settings = getattr(self, "preferences", None)
+        if settings and settings.opacity:
+            p.setBrush(G.QColor("#fcfcfa"))
+        else:
+            p.setBrush(g)
         p.setPen(
             G.QPen(G.QColor(30, 30, 26, 120 if self.isActiveWindow() else 48), 1.2)
         )
@@ -397,6 +405,8 @@ class Capsule(W.QWidget):
             self.display("Finish your typed request before starting live voice.")
             return
         session = self.live = LiveVoice(self)
+        if hasattr(self, "preferences"):
+            session.segmenter.silence_seconds = self.preferences.silence
         session.began.connect(self.live_began)
         session.status.connect(self.live_status)
         session.final.connect(self.live_final)
@@ -409,7 +419,7 @@ class Capsule(W.QWidget):
             self.live.end()
 
     def live_ended(self, message):
-        if self.sender() is not self.live:
+        if self.live is None or self.sender() is not self.live:
             return
         session, self.live = self.live, None
         session.deleteLater()
@@ -419,12 +429,12 @@ class Capsule(W.QWidget):
             self.display(message)
 
     def live_status(self, text):
-        if self.sender() is self.live:
+        if self.live is not None and self.sender() is self.live:
             self.field.setPlaceholderText(text)
             self.layout_bar()
 
     def live_began(self):
-        if self.sender() is not self.live:
+        if self.live is None or self.sender() is not self.live:
             return
         if self.busy():
             self.cancel_current()
@@ -434,7 +444,7 @@ class Capsule(W.QWidget):
     def live_final(self, text):
         from .tasks import spoken
 
-        if self.sender() is not self.live:
+        if self.live is None or self.sender() is not self.live:
             return
         if (
             not self.isActiveWindow()
@@ -532,6 +542,8 @@ class Capsule(W.QWidget):
             menu.addSeparator()
         if not hasattr(self.commands, "examples"):
             menu.addAction("Commands\tCtrl+/", self.help)
+        if hasattr(self, "settings"):
+            menu.addAction("Settings\tCtrl+,", self.settings)
         for title, fn in [
             ("Desktop Guide     Ctrl+G", self.guide),
             ("Dictate once     Ctrl+D", self.listen),

@@ -67,6 +67,25 @@ class Commands(unittest.TestCase):
             self.assertIsNone(self.bar.review)
             self.assertIsNone(self.bar.foreground_ref)
 
+    def test_initial_questions_keep_the_request_after_selection(self):
+        self.items.append(
+            dict(id="dark", name="Dark mode", kind="toggle", checked=False)
+        )
+        for text, target in (
+            ("Where do I turn on dark mode?", "dark"),
+            ("Where is the Settings tab?", "settings"),
+            ("Show me the Note field", "editor"),
+        ):
+            self.bar.cancel_current()
+            self.send(text)
+            self.assertIsNotNone(self.bar.picker)
+            choice = self.bar.picker.actions()[0]
+            self.bar.picker.close()
+            choice.trigger()
+            self.wait()
+            self.assertEqual(self.bar.pointed.item["id"], target)
+            self.assertIsNone(self.bar.review)
+
     def test_late_picker_signal_after_stop(self):
         self.send("Control a window")
         action = self.bar.picker.actions()[0]
@@ -74,6 +93,65 @@ class Commands(unittest.TestCase):
         action.trigger()
         self.wait()
         self.assertIsNone(self.bar.selected)
+
+    def test_long_review_is_visible_and_exact(self):
+        value = "Q" * 105
+        self.send("In Garden notes, type in Note: " + value)
+        self.assertEqual(self.bar.review.text, value)
+        self.assertIn(value, self.bar.note.text())
+        self.assertGreater(
+            self.bar.note.height(), self.bar.note.fontMetrics().height() * 2
+        )
+        self.assertTrue(self.bar.info.rect().contains(self.bar.act.geometry()))
+        self.assertFalse(self.bar.grab().isNull())
+
+    def test_handoff_is_bounded_and_reviewed_again(self):
+        dest = dict(title="Garden review", pid=22)
+        with (
+            patch.object(
+                access, "request", return_value={"result": "verified"}
+            ) as writes,
+            patch.object(
+                access, "windows_list", return_value=[self.target, dest]
+            ) as windows,
+        ):
+            self.send(
+                'In Garden notes, type in Note: "Tulips" then in Garden review, open Settings'
+            )
+            self.confirm()
+            self.assertIsNone(self.bar.last_write)
+            self.assertIsNone(self.bar.selected)
+            self.assertTrue(self.bar.handoff)
+            self.assertEqual(windows.call_count, 1)
+            self.confirm()
+            self.assertEqual(self.bar.review.window, dest)
+            self.assertEqual(writes.call_count, 1)
+            self.confirm()
+            self.assertEqual(writes.call_count, 2)
+            self.assertEqual(writes.call_args.args[0]["window"], dest)
+            self.assertEqual(writes.call_args.args[0]["text"], "")
+
+    def test_handoff_rejects_stop_and_missing_destination(self):
+        for stop in (True, False):
+            with patch.object(
+                access, "request", return_value={"result": "verified"}
+            ) as writes:
+                self.send(
+                    'In Garden notes, type in Note: "Tulips" then in Missing, open Settings'
+                )
+                self.confirm()
+                if stop:
+                    late = self.bar.action
+                    self.bar.stop.click()
+                    late()
+                else:
+                    self.confirm()
+                    self.bar.act.click()
+                    self.wait()
+                    self.assertIsNone(self.bar.picker)
+                self.assertIsNone(self.bar.review)
+                self.assertIsNone(self.bar.selected)
+                self.assertEqual(writes.call_count, 1)
 
     def test_numbering_is_guidance_and_clears(self):
         self.send("Use Garden notes")
@@ -119,6 +197,23 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.bar.pointed.item["id"], "next")
         self.send("Click it")
         self.assertEqual(self.bar.review.item["kind"], "click")
+        self.assertFalse(self.bar.review.used)
+
+    def test_display_option_requires_same_state(self):
+        self.items.append(
+            dict(id="setting", name="Dark mode", kind="toggle", checked=False)
+        )
+        self.send("Use Garden notes")
+        self.send("Where do I turn on dark mode?")
+        self.assertIsNotNone(self.bar.pointed)
+        self.assertIsNone(self.bar.review)
+        self.items[-1] = dict(self.items[-1], checked=True)
+        self.send("Turn it on")
+        self.assertIsNone(self.bar.review)
+        self.send("Use Garden notes")
+        self.send("Where is dark mode?")
+        self.send("Turn it off")
+        self.assertEqual(self.bar.review.direction, -1)
         self.assertFalse(self.bar.review.used)
 
     def test_multiple_matches_require_choice(self):

@@ -40,6 +40,7 @@ KINDS = {
     "tab": "tab",
     "click": "navigation button",
     "scroll": "scroll area",
+    "toggle": "display option",
 }
 
 

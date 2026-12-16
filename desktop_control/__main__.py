@@ -81,18 +81,25 @@ def main():
         return 1
     try:
         hints = SimpleNamespace(
-            examples=("Control a window",),
+            examples=("Control a window", "Show controls"),
             mic_hint="Live voice (Ctrl+Shift+D) · Dictate once (Ctrl+D)",
         )
         bar = Desktop(
+            settings_path=state / "preferences.json",
             checkpoint=Checkpoint(state / "navigation.json"),
             speech=speech,
-            guide_factory=lambda: Guide(access.snapshot, args.native_input, bar),
+            guide_factory=lambda: Guide(
+                access.snapshot,
+                args.native_input and not bar.preferences.guidance_only,
+                bar,
+            ),
             commands=hints,
         )
-        bar.binding = register_hotkey(app, "Ctrl+Space", bar.shortcut_summon)
+        bar.binding = register_hotkey(
+            app, bar.preferences.shortcut, bar.shortcut_summon
+        )
         if bar.binding is None:
-            bar.shortcut = W.QShortcut("Ctrl+Space", bar)
+            bar.shortcut = W.QShortcut(bar.preferences.shortcut, bar)
             bar.shortcut.activated.connect(bar.shortcut_summon)
 
         def check():

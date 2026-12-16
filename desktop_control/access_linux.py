@@ -91,6 +91,13 @@ def run(req):
             and dbus.Interface(obj, A + "Text").GetText(0, -1) == expected
         )
 
+    def checked(obj):
+        state = acc(obj).GetState()
+        # AT-SPI CHECKED is bit 4, INDETERMINATE is bit 32.
+        if len(state) < 2 or int(state[1]) & 1:
+            return None
+        return bool(int(state[0]) & 16)
+
     def observe():
         todo = list(acc(top).GetChildren())
         seen = set()
@@ -111,6 +118,7 @@ def run(req):
             caps = {str(x).split(".")[-1] for x in a.GetInterfaces()}
             kind = None
             position = None
+            extra = {}
             if (
                 role in ("entry", "text")
                 and {"EditableText", "Text"} <= caps
@@ -129,6 +137,17 @@ def run(req):
                     dbus.UInt32(0)
                 )
                 position = f"{int(x + w // 2)},{int(y + h // 2)}"
+            elif role == "check box" and "Action" in caps:
+                state = checked(o)
+                if state is None:
+                    continue
+                kind = "toggle"
+                extra["checked"] = state
+                if "Component" in caps:
+                    x, y, w, h = dbus.Interface(o, A + "Component").GetExtents(
+                        dbus.UInt32(0)
+                    )
+                    position = f"{int(x + w // 2)},{int(y + h // 2)}"
             elif role in ("button", "push button") and "Action" in caps:
                 kind = "click"
                 if "Component" in caps:
@@ -143,7 +162,13 @@ def run(req):
                 todo.extend(a.GetChildren())
             if kind:
                 yield (
-                    dict(id=str(ref[1]), kind=kind, name=name(o), position=position),
+                    dict(
+                        id=str(ref[1]),
+                        kind=kind,
+                        name=name(o),
+                        position=position,
+                        **extra,
+                    ),
                     o,
                 )
 
@@ -181,6 +206,17 @@ def run(req):
         if not select.IsChildSelected(i):
             select.SelectChild(i)
         ok = bool(select.IsChildSelected(i))
+    elif item["kind"] == "toggle":
+        desired = req["direction"] == 1
+        if checked(o) is not item["checked"]:
+            raise ValueError
+        if item["checked"] != desired:
+            action = dbus.Interface(o, A + "Action")
+            if str(action.GetName(0)).casefold() not in ("toggle", "click", "activate"):
+                raise ValueError
+            if not action.DoAction(0):
+                raise ValueError
+        ok = checked(o) is desired
     elif item["kind"] == "scroll":
         v = lambda key: float(prop(o, "Value", key))
         low, high = v("MinimumValue"), v("MaximumValue")

@@ -46,6 +46,11 @@ foreach($node in $top.FindAll($T::Descendants,$all)){
    else{continue}
    $kind='tab';$b=$c.BoundingRectangle;$pos="$([int]($b.X+$b.Width/2)),$([int]($b.Y+$b.Height/2))"
   }
+  elseif($c.ControlType.ProgrammaticName -eq 'ControlType.CheckBox' -and $node.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$p)){
+   $state=[int]$p.Current.ToggleState
+   if($state -notin @(0,1)){continue}
+   $kind='toggle';$b=$c.BoundingRectangle;$pos="$([int]($b.X+$b.Width/2)),$([int]($b.Y+$b.Height/2))"
+  }
   elseif($c.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $node.TryGetCurrentPattern($I::Pattern,[ref]$p)){
    $kind='click';$b=$c.BoundingRectangle;$pos="$([int]($b.X+$b.Width/2)),$([int]($b.Y+$b.Height/2))"
   }
@@ -53,6 +58,7 @@ foreach($node in $top.FindAll($T::Descendants,$all)){
   elseif($node.TryGetCurrentPattern($S::Pattern,[ref]$p) -and $p.Current.VerticallyScrollable){$kind='scroll';$pos=$p.Current.VerticalScrollPercent;$method='view'}
   if(!$kind){continue}
   $row=@{id=(Key $node);kind=$kind;name=$c.Name;position=$pos;method=$method}
+  if($kind -eq 'toggle'){$row.checked=($state -eq 1)}
   $items+=$row
   if($req.op -eq 'apply' -and $row.id -ceq $req.item.id -and $kind -ceq $req.item.kind -and $c.Name -ceq $req.item.name -and $method -ceq $req.item.method -and $pos -eq $req.item.position){
     $control=$node;$pattern=$p
@@ -82,6 +88,13 @@ switch ($req.item.kind) {
    }
  }
  'click' {$pattern.Invoke()}
+ 'toggle' {
+   $before=[int]$pattern.Current.ToggleState
+   if($before -notin @(0,1) -or $before -ne [int]$req.item.checked){throw 'Setting changed'}
+   $desired=[int]($req.direction -eq 1)
+   if($desired -ne $before){$pattern.Toggle()}
+   $ok=([int]$pattern.Current.ToggleState -eq $desired)
+ }
  'scroll' {
    $prev=$req.item.position
    if($req.item.method -eq 'range'){

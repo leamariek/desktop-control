@@ -13,9 +13,18 @@ from . import access
 
 
 @dataclass(frozen=True)
+class Handoff:
+    title: str
+    command: str
+
+    def __str__(self):
+        return f"{self.title} · {self.command}"
+
+
+@dataclass(frozen=True)
 class Plan:
     first: str
-    following: str = ""
+    following: str | Handoff = ""
     field: str | None = None
 
 
@@ -71,6 +80,15 @@ def navigation(text):
     return text
 
 
+def continuation(text):
+    match = re.fullmatch(r"in (.{1,110}?),\s*((?:open|select|scroll) .+)", text, re.I)
+    if match:
+        if not access.safe_name(match[1]):
+            raise ValueError("Choose an ordinary, named destination.")
+        return Handoff(match[1], navigation(match[2]))
+    return navigation(text)
+
+
 def parse(text, field=None):
     question = re.fullmatch(
         r"(?:where do I (?:write|type|enter)|show me|highlight|find|where is) "
@@ -109,18 +127,21 @@ def parse(text, field=None):
                 separator = re.match(SEPARATOR, rest, re.I)
                 if not separator:
                     raise ValueError(CLARIFY)
-                following = navigation(rest[separator.end() :])
+                following = continuation(rest[separator.end() :])
             return Plan(first, following)
         if put or re.search(
-            SEPARATOR + r"(?:open|select|scroll|type|click|write|press|send|delete)\b",
+            SEPARATOR
+            + r"(?:in|open|select|scroll|type|click|write|press|send|delete)\b",
             value,
             re.I,
         ):
             raise ValueError(CLARIFY)
     if re.match(r"open ", text, re.I):
-        steps = re.split(SEPARATOR + r"(?=scroll\b)", text, maxsplit=1, flags=re.I)
+        steps = re.split(
+            SEPARATOR + r"(?=(?:scroll|in)\b)", text, maxsplit=1, flags=re.I
+        )
         if len(steps) == 2:
-            return Plan(navigation(steps[0]), navigation(steps[1]))
+            return Plan(navigation(steps[0]), continuation(steps[1]))
     access.parse(text)
     return Plan(text)
 

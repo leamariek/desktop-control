@@ -40,6 +40,36 @@ def enable_menu(field):
     field.customContextMenuRequested.connect(show)
 
 
+class ReviewLabel(W.QLabel):
+    """Keep long unbroken names and literal values fully visible in a review."""
+
+    def split_needed(self, width):
+        metrics = self.fontMetrics()
+        return any(
+            metrics.horizontalAdvance(word) > width for word in self.text().split()
+        )
+
+    def heightForWidth(self, width):
+        if self.split_needed(width):
+            bounds = self.fontMetrics().boundingRect(
+                Q.QRect(0, 0, width, 5000),
+                Q.Qt.AlignLeft | Q.Qt.TextWrapAnywhere,
+                self.text(),
+            )
+            return bounds.height() + 4
+        return super().heightForWidth(width)
+
+    def paintEvent(self, event):
+        if not self.split_needed(self.width()):
+            super().paintEvent(event)
+            return
+        painter = G.QPainter(self)
+        painter.setPen(self.palette().color(G.QPalette.WindowText))
+        painter.drawText(
+            self.rect(), Q.Qt.AlignLeft | Q.Qt.TextWrapAnywhere, self.text()
+        )
+
+
 class ControlRow(W.QAbstractButton):
     """Keyboard-accessible index row. Selecting one requests guidance only."""
 

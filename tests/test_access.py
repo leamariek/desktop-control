@@ -72,3 +72,17 @@ class ControlTests(TestCase):
         with patch.object(access, "request", return_value={"items": rows}):
             self.assertEqual(access.inspect(self.window, Event()), rows[:1])
             self.assertFalse(access.safe_name("Password"))
+
+    def test_only_unambiguous_display_options(self):
+        rows = [
+            dict(name="Dark mode", kind="toggle", checked=False),
+            dict(name="Dark mode", kind="toggle", checked=None),
+            dict(name="Send alerts", kind="toggle", checked=True),
+        ]
+        with patch.object(access, "request", return_value={"items": rows}):
+            self.assertEqual(access.inspect(self.window, Event()), rows[:1])
+        with self.assertRaises(ValueError):
+            access.parse("Turn on Send alerts")
+        self.assertEqual(
+            access.parse("Turn off dark mode"), ("toggle", "dark mode", "", -1)
+        )

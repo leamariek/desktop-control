@@ -45,6 +45,9 @@ def windows_fixture(title):
     note = W.QLineEdit()
     note.setAccessibleName("Note")
     layout.addWidget(note)
+    dark = W.QCheckBox("Dark mode")
+    dark.setAccessibleName("Dark mode")
+    layout.addWidget(dark)
     tabs = W.QTabWidget()
     for label in ("Home", "Settings", "Preview"):
         tabs.addTab(W.QWidget(), label)
@@ -55,6 +58,9 @@ def windows_fixture(title):
 
     note.textChanged.connect(changed)
     tabs.currentChanged.connect(changed)
+    dark.toggled.connect(
+        lambda state: report("on" if state else "off", tabs.currentIndex())
+    )
     from PyQt5.QtCore import QTimer
 
     pending = resets()
@@ -100,6 +106,10 @@ def gtk_fixture(title):
     add(box, note)
     accessible = bind("gtk_widget_get_accessible", ptr, ptr)(note)
     bind("atk_object_set_name", None, ptr, string)(accessible, b"Note")
+    dark = bind("gtk_check_button_new_with_label", ptr, string)(b"Dark mode")
+    add(box, dark)
+    is_checked = bind("gtk_toggle_button_get_active", integer, ptr)
+    last_dark = False
     tabs = bind("gtk_notebook_new", ptr)()
     add(box, tabs)
     label = bind("gtk_label_new", ptr, string)
@@ -116,6 +126,9 @@ def gtk_fixture(title):
     last = None
     while True:
         poll(0)
+        if bool(is_checked(dark)) != last_dark:
+            last_dark = bool(is_checked(dark))
+            report("on" if last_dark else "off", current(tabs))
         if pending.is_set():
             pending.clear()
             write(note, b"")
@@ -165,7 +178,7 @@ def synthesize():
     ]
 
 
-def check(trials, scratch, spoken=False):
+def check(trials, scratch, spoken=False, handoff=False):
     from unittest.mock import patch
     from desktop_control import access, control, identity, tasks, voice
     from PyQt5.QtTest import QTest
@@ -191,6 +204,7 @@ def check(trials, scratch, spoken=False):
             text=True,
             timeout=5,
         ).strip()
+    article = None
     child = subprocess.Popen(
         [binary, "-IB", str(Path(__file__).resolve()), "--fixture", title],
         stdin=subprocess.PIPE,
@@ -346,6 +360,25 @@ def check(trials, scratch, spoken=False):
                 submit("Undo that")
                 if bar.review or not events.empty():
                     raise RuntimeError("Undo was repeated")
+            if not spoken:
+                submit("Where do I turn on dark mode?")
+                if not bar.pointed or bar.pointed.item["kind"] != "toggle":
+                    raise RuntimeError("The fixture setting was not located")
+                submit("Turn it on")
+                if not bar.review or bar.review.item["checked"]:
+                    raise RuntimeError("Wrong setting review")
+                submit("")
+                if (
+                    events.get(timeout=5) != [pid, "on", 2]
+                    or "verified" not in bar.note.text()
+                ):
+                    raise RuntimeError("Unexpected setting state")
+                submit("Turn on dark mode")
+                submit("")
+                submit("Turn off dark mode")
+                submit("")
+                if events.get(timeout=5) != [pid, "off", 2] or not events.empty():
+                    raise RuntimeError("Setting was toggled more than once")
             print(
                 json.dumps(
                     {
@@ -360,6 +393,95 @@ def check(trials, scratch, spoken=False):
                 flush=True,
             )
 
+        if handoff:
+            dest_title = "Presentation " + secrets.token_hex(6)
+            article = subprocess.Popen(
+                [binary, "-IB", str(Path(__file__).resolve()), "--fixture", dest_title],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+                env=child_env,
+            )
+            updates = queue.Queue()
+
+            def read_second():
+                for line in article.stdout:
+                    updates.put(json.loads(line))
+
+            threading.Thread(target=read_second, daemon=True).start()
+            other_pid, text, index = updates.get(timeout=8)
+            if (
+                not isinstance(other_pid, int)
+                or other_pid <= 0
+                or other_pid == pid
+                or [text, index] != ["", 0]
+            ):
+                raise RuntimeError("Invalid second window")
+            QTest.qWait(700)
+            candidates = access.windows_list(threading.Event(), only=other_pid)
+            (destination,) = [
+                w
+                for w in candidates
+                if w["title"] == dest_title and w["pid"] == other_pid
+            ]
+            with patch.object(
+                access, "windows_list", return_value=[target, destination]
+            ):
+                for n in range(trials):
+                    if n:
+                        for fixture, activity, who in (
+                            (child, events, pid),
+                            (article, updates, other_pid),
+                        ):
+                            print("reset", file=fixture.stdin, flush=True)
+                            if activity.get(timeout=5) != [who, "", 0]:
+                                raise RuntimeError("Reset failed")
+                        QTest.qWait(100)
+                    submit(
+                        f'In {title}, type in Note: "Garden" then in {dest_title}, open Preview'
+                    )
+                    bar.submit()
+                    until(lambda: not bar.busy())
+                    if (
+                        not bar.handoff
+                        or bar.review
+                        or bar.selected
+                        or not updates.empty()
+                    ):
+                        raise RuntimeError("Unexpected transition to the second window")
+                    if events.get(timeout=5) != [pid, "Garden", 0]:
+                        raise RuntimeError("Unexpected source edit")
+                    bar.submit()
+                    until(lambda: not bar.busy())
+                    if (
+                        bar.selected != destination
+                        or not bar.review
+                        or bar.review.item["name"] != "Preview"
+                    ):
+                        raise RuntimeError("No valid destination review")
+                    if not updates.empty():
+                        raise RuntimeError("Unapproved destination change")
+                    bar.submit()
+                    until(lambda: not bar.busy())
+                    if (
+                        updates.get(timeout=5) != [other_pid, "", 2]
+                        or not events.empty()
+                    ):
+                        raise RuntimeError("Unexpected effect in either window")
+                    print(
+                        json.dumps(
+                            {
+                                "trial": n + 1,
+                                "handoff": True,
+                                "source": ["Garden", 0],
+                                "destination": ["", 2],
+                            }
+                        ),
+                        flush=True,
+                    )
+            bar.close()
+            return
+
         with patch.object(access, "windows_list", return_value=[target]):
             print(json.dumps({"build": identity()}), flush=True)
             for number in range(1, trials + 1):
@@ -371,6 +493,11 @@ def check(trials, scratch, spoken=False):
                 trial(number)
             bar.close()
     finally:
+        if article:
+            article.terminate()
+            article.wait(timeout=5)
+            article.stdout.close()
+            article.stdin.close()
         child.terminate()
         child.wait(timeout=5)
         child.stdout.close()
@@ -383,7 +510,11 @@ if __name__ == "__main__":
     else:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument(
+        mode = parser.add_mutually_exclusive_group()
+        mode.add_argument(
+            "--handoff", action="store_true", help="Verify two disposable windows."
+        )
+        mode.add_argument(
             "--speech",
             action="store_true",
             help="Use FFmpeg synthetic voice instead of typing.",
@@ -391,4 +522,4 @@ if __name__ == "__main__":
         parser.add_argument("--trials", type=int, choices=range(1, 51), default=1)
         options = parser.parse_args()
         with tempfile.TemporaryDirectory() as folder:
-            check(options.trials, folder, options.speech)
+            check(options.trials, folder, options.speech, options.handoff)

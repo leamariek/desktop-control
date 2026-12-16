@@ -102,6 +102,11 @@ def resolve_foreground(event, reference):
     return matches if len(matches) == 1 else []
 
 
+DISPLAY_OPTIONS = frozenset(
+    ("dark mode", "show grid", "wrap text", "line numbers", "show ruler")
+)
+
+
 def inspect(target, cancel):
     if not safe_name(target["title"]):
         raise ValueError
@@ -109,6 +114,13 @@ def inspect(target, cancel):
         x
         for x in request(dict(op="inspect", window=target), cancel)["items"]
         if safe_name(x["name"])
+        and (
+            x["kind"] != "toggle"
+            or (
+                x["name"].casefold() in DISPLAY_OPTIONS
+                and type(x.get("checked")) is bool
+            )
+        )
         and (
             x["kind"] != "click"
             or x["name"].lower()
@@ -139,6 +151,12 @@ def match(items, kind, label):
 
 def parse(text):
     t = text.strip()
+    if m := re.fullmatch(
+        r"(?i)(?:turn|switch) (on|off) (?:the )?([a-z ]{1,40})[.?!]?", t
+    ):
+        if m[2].casefold() not in DISPLAY_OPTIONS:
+            raise ValueError("Only supported display settings can be changed.")
+        return "toggle", m[2], "", 1 if m[1].lower() == "on" else -1
     if m := re.fullmatch(r"(?i)(?:highlight|open) (?:the )?(.{1,70}?) tab[.?!]?", t):
         return "tab", m[1], "", 0
     if m := re.fullmatch(
@@ -206,6 +224,11 @@ class Review:
         self.lock = threading.Lock()
 
     def execute(self, event):
+        if self.item["kind"] == "toggle" and (
+            self.item["name"].casefold() not in DISPLAY_OPTIONS
+            or self.direction not in (-1, 1)
+        ):
+            raise ValueError("Unsupported setting")
         with self.lock:
             if (
                 self.used
