@@ -1,22 +1,32 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "desktop-control"
-version = "0.2.0.dev8"
-description = "A local command bar for supervised Windows and Linux desktop actions"
+version = "0.3.0.dev0"
+description = "One cursor for Claude, Codex or Grok: say it once, and a drop of ink does it in your real apps"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "desktop_control/ink/fonts/OFL.txt"]
+keywords = ["ai-agent", "computer-use", "claude", "codex", "grok", "linux", "desktop-automation"]
 requires-python = ">=3.11"
 dependencies = ["PyQt5>=5.15.10,<5.16"]
 
 [project.optional-dependencies]
 voice = ["faster-whisper>=1.1,<2"]
+ink = ["PySide6-Essentials>=6.10", "numpy>=2", "python-xlib>=0.33"]
+
+[project.urls]
+Homepage = "https://github.com/leamariek/desktop-control"
+Issues = "https://github.com/leamariek/desktop-control/issues"
 
 [project.gui-scripts]
 desktop-control = "desktop_control.__main__:main"
 
 [tool.setuptools]
-packages = ["desktop_control"]
+packages = ["desktop_control", "desktop_control.core", "desktop_control.ink"]
 
 [tool.setuptools.package-data]
 desktop_control = ["access_windows.ps1", "ocr_windows.ps1", "commit.txt"]
+"desktop_control.ink" = ["fonts/*"]

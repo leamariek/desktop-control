@@ -3,7 +3,7 @@
 No display, no Qt, no model. The doubles keep the Body contract honestly (alive()
 before every event, only releases after it turns false), so what is measured is
 the engine's part: when alive turns false, what it releases, and which streamed
-lines reach the body. One test per risk named in docs/core.md.
+lines reach the body. One test per risk named in core/__init__.py.
 """
 
 from __future__ import annotations

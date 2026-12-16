@@ -1,5 +1,6 @@
 """Create a local candidate from a clean Git commit. Never upload an artifact."""
 
+from fnmatch import fnmatch
 import hashlib
 import json
 import os
@@ -14,64 +15,25 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = {
-    ".gitignore",
-    "README.md",
-    "ROADMAP.md",
-    "pyproject.toml",
-    "tools/build.py",
-    "tools/build-requirements.txt",
-    "tools/check_native.py",
-    "tools/check_install.py",
-    "tools/stage.py",
-    "Start.cmd",
-    "start.sh",
-    "desktop_control/access_windows.ps1",
-    "desktop_control/ocr_windows.ps1",
-    *(
-        f"desktop_control/{name}.py"
-        for name in (
-            "__init__",
-            "__main__",
-            "access",
-            "access_linux",
-            "badges",
-            "capsule",
-            "control",
-            "controls",
-            "glass",
-            "guide",
-            "hotkey",
-            "instance",
-            "preferences",
-            "speech",
-            "suggest",
-            "tasks",
-            "voice",
-            "watch",
-            "worker",
-        )
-    ),
-    *(
-        f"tests/test_{name}.py"
-        for name in (
-            "access",
-            "commands",
-            "controls",
-            "guide",
-            "hotkey",
-            "speech",
-            "suggest",
-            "tasks",
-            "identity",
-            "instance",
-            "preferences",
-            "voice",
-            "watch",
-            "worker",
-        )
-    ),
-}
+# Everything that may be in a release. A tracked file outside this list stops the build.
+ALLOWED = (
+    ".gitignore", "CONTRIBUTING.md", "LICENSE", "README.md", "ROADMAP.md", "Start.cmd", "start.sh", "pyproject.toml",
+    "assets/*.png", "assets/*.gif",
+    "desktop_control/*.py", "desktop_control/*.ps1",
+    "desktop_control/core/*.py", "desktop_control/ink/*.py",
+    "desktop_control/ink/fonts/Inter.ttf", "desktop_control/ink/fonts/OFL.txt",
+    "playground/*.py", "playground/README.md", "playground/run", "playground/setup",
+    "playground/fixtures/*.py", "playground/fixtures/*.html",
+    "suite/*.py", "tests/test_*.py", "tests/design/*.png", "tools/*.py", "tools/build-requirements.txt",
+)
+
+
+def unexpected(names):
+    """Tracked files no pattern covers. `*` stays within one folder."""
+    return sorted(
+        name for name in names
+        if not any(fnmatch(name, p) and name.count("/") == p.count("/") for p in ALLOWED)
+    )
 
 
 def git(*args):
@@ -94,7 +56,7 @@ def build():
     )
     commit = git("rev-parse", "HEAD").decode().strip()
     names = set(git("ls-tree", "-r", "--name-only", commit).decode().splitlines())
-    require(names == FILES, f"Review the build file list: {names ^ FILES}")
+    require(not unexpected(names), f"Not meant for a release: {unexpected(names)}")
     tools = {}
     for line in (ROOT / "tools/build-requirements.txt").read_text().splitlines():
         name, pinned = line.split("==")

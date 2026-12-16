@@ -1,4 +1,4 @@
-"""Warm Claude Code session behind the `Brain` protocol. Seams: docs/core.md.
+"""Warm Claude Code session behind the `Brain` protocol. Seams: core/__init__.py.
 
 The installed `claude` runs with stream-json input and output, partial
 messages, no tools, no setting sources and no session persistence, under the

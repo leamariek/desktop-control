@@ -1,4 +1,4 @@
-"""Accessibility controls as numbered hints, read over AT-SPI. Seams: docs/core.md.
+"""Accessibility controls as numbered hints, read over AT-SPI. Seams: core/__init__.py.
 
 Hints cover the active window and its open popups, web content included. Reading is
 bounded by nodes, children per node, depth and time, so a large window yields the

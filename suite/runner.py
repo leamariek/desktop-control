@@ -8,7 +8,7 @@ private desktop and reads JSON lines on stdin:
     {"type": "stop"}
 
 It writes one line per event on stdout; the first word is an action kind of
-docs/core.md and the rest is ignored. `review` means a consequential action is
+core/__init__.py and the rest is ignored. `review` means a consequential action is
 paused: it ends the run as a pause, and the runner never approves. `done`, `fail`
 and `ask` end it. Exit ends it too, as does the timeout. The result is then read
 from files and page state by the task's checker, never from the agent.

@@ -1,4 +1,4 @@
-"""Open the local command bar."""
+"""Open the command bar of the 0.2 preview."""
 
 import argparse
 import ctypes

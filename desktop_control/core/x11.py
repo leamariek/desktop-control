@@ -1,4 +1,4 @@
-"""The X11 body: capture, pointer, keys and the physical-input watch. Seams: docs/core.md.
+"""The X11 body: capture, pointer, keys and the physical-input watch. Seams: core/__init__.py.
 
 Everything talks to the system X libraries through ctypes; nothing here imports Qt.
 Input goes through XTEST, so every event we send arrives from the server's XTEST

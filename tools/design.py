@@ -18,6 +18,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 REFERENCE = ROOT / "tests" / "design"
 STEP, SCALE = 1 / 60, 2.0
+# One picture per form that can break on its own, and dark where the tone decides.
+KEEP = {f"light-{n}" for n in ("listen", "let-go-17", "at-work", "think", "point", "pause", "write", "draw", "note",
+                               "ask", "done", "settings-subscriptions")}
+KEEP |= {f"dark-{n}" for n in ("listen", "note", "settings-subscriptions")}
 
 import numpy as np  # noqa: E402
 from PySide6.QtCore import QPointF  # noqa: E402
@@ -60,7 +64,12 @@ def picture(ink: Presence, height: int, ground: str) -> QImage:
 
 
 def scenes():
-    """Yield (name, image). Every form in the film, and the moments between them."""
+    """The pictures worth keeping, as (name, image)."""
+    return ((name, image) for name, image in _everything() if name in KEEP)
+
+
+def _everything():
+    """One run through the whole behavior, light and dark."""
     for dark, ground in ((False, "#F6F4EF"), (True, "#1C1D20")):
         tone = "dark" if dark else "light"
 

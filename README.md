@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="#try-it">Try it</a> &nbsp;·&nbsp; <a href="#how-it-works">How it works</a> &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contribute</a>
+  <a href="#try-it">Try it</a> &nbsp;·&nbsp; <a href="#how-it-works">How it works</a> &nbsp;·&nbsp; <a href="ROADMAP.md">Roadmap</a> &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
 ![A drop of ink falls and becomes the full stop of "Say it once."](assets/drop.gif)
@@ -58,23 +58,23 @@ playground/run          # or: playground/run dark
 
 Click into the window, press **Ctrl+Space**, and stay silent or type. Needs Debian or Ubuntu with `uv`, Xephyr, LibreOffice, Chrome and bubblewrap.
 
-Run the engine with your own Claude subscription on 30 desktop tasks, each checked independently of the AI:
+Let Claude do real tasks, on your own subscription. Needs Claude Code signed in, Xvfb, openbox and xauth. There are 30 tasks, and each result is checked independently of the AI:
 
 ```bash
-python3 -m suite --env                                        # what is found on this machine
-python3 -m suite --run --agent "python3 -m suite.agent"
+python3 -m suite --env      # what is found on this machine
+python3 -m suite --list     # the tasks
+python3 -m suite --run --agent "python3 -m suite.agent" --task files-rename
 ```
 
 ## Where it stands
 
-| Works today | Being built now |
+| Works today | Next |
 | --- | --- |
 | The ink: every form above, light and dark, 1x and 2x | Ink and engine in one app |
-| The engine on X11 with Claude: sees the screen, clicks, types, stops, makes way for you | Codex and Grok |
-| 30 tasks with independent checks | Voice in the new interface |
-| | Wayland, then Windows |
+| The engine on Linux (X11) with Claude: sees the screen, clicks, types, stops, makes way for you | Codex and Grok |
+| 30 tasks with independent checks | Voice, then Wayland and Windows |
 
-The earlier command bar for Windows and Linux stays available as [0.2.0.dev8](https://github.com/leamariek/desktop-control/releases/tag/v0.2.0.dev8).
+The [roadmap](ROADMAP.md) says when each step counts as done. Looking for the earlier command bar for Windows and Linux? It is [0.2.0.dev8](https://github.com/leamariek/desktop-control/releases/tag/v0.2.0.dev8).
 
 ## How it works
 
@@ -91,7 +91,7 @@ flowchart LR
 | Part | Where |
 | --- | --- |
 | The ink: shapes, motion, sound | [`desktop_control/ink`](desktop_control/ink) |
-| The engine: see, decide, act, look again | [`desktop_control/core`](desktop_control/core) |
+| The engine: see, decide, act, look again. Its contract is in [`__init__.py`](desktop_control/core/__init__.py) | [`desktop_control/core`](desktop_control/core) |
 | The tasks and their checks | [`suite`](suite) |
 
 Each action runs the moment its line arrives, so the first click does not wait for the full answer.

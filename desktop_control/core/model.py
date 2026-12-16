@@ -1,4 +1,4 @@
-"""Shared types and protocols. The seams are described in docs/core.md."""
+"""Shared types and protocols. The seams are described in core/__init__.py."""
 
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ class Brain(Protocol):
     def interrupt(self) -> None: ...
     def usage(self) -> Usage: ...
     def close(self) -> None: ...
-    def start_task(self, text: str) -> None: ...  # optional, see docs/core.md
+    def start_task(self, text: str) -> None: ...  # optional, see core/__init__.py
 
 
 class Body(Protocol):

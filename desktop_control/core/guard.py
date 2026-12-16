@@ -1,6 +1,6 @@
 """The guard: ordinary code outside the model that classifies an action by target and effect.
 
-Rule 4 in docs/core.md. Screen content (control names and roles) can only raise a
+Rule 4 in core/__init__.py. Screen content (control names and roles) can only raise a
 verdict: nothing read from the screen marks an action as safe. Reasons are fixed
 codes, never screen text, so a verdict is safe to log.
 """

@@ -1,4 +1,4 @@
-"""Action lines to `Action`, one complete line at a time. Grammar: docs/core.md.
+"""Action lines to `Action`, one complete line at a time. Grammar: core/__init__.py.
 
 A line counts only once its newline has arrived. Anything that does not match the
 grammar exactly is refused with a reason code and never repaired or guessed.

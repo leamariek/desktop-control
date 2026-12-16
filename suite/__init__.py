@@ -3,5 +3,5 @@
     python3 -m suite --list
     python3 -m suite --run --agent "COMMAND"      (or --agent none)
 
-See suite/runner.py for the agent protocol and docs/core.md for the seams.
+See suite/runner.py for the agent protocol and core/__init__.py for the seams.
 """

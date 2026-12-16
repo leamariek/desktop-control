@@ -1,4 +1,4 @@
-"""The engine: one request at a time, streamed into actions, every rule of docs/core.md enforced.
+"""The engine: one request at a time, streamed into actions, every rule of core/__init__.py enforced.
 
 Threads. One worker thread runs turns: frame, brain stream, guard, body. Stop,
 `request`, `approve`, `decline` and physical input arrive on other threads. They
