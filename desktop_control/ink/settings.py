@@ -237,7 +237,9 @@ class Settings(QWidget):
         return image
 
     def paintEvent(self, _event) -> None:
-        p = QPainter(self)
+        self.draw(QPainter(self))
+
+    def draw(self, p: QPainter) -> None:
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         s = self.shown.value
         p.setOpacity(min(1.0, smooth(s * 1.4)))

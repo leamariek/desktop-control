@@ -31,6 +31,7 @@ dist/
 *.mov
 playground/films/
 !docs/images/*.png
+!tests/design/*.png
 /demo/
 /social/
 /playground/film.py

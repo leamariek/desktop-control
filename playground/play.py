@@ -102,6 +102,7 @@ class Play:
         self.sheet.take_keys(False)
 
     def submit(self) -> None:
+        self.ink.hear(self.ink.text, tuple(self.settled["connected"]))      # a typed name counts too
         if not self.ink.text.strip():
             return
         if self.ink.text.strip().lower().rstrip(".") in ("settings", "open settings") and not self.ink.working:
@@ -224,8 +225,8 @@ class Play:
         if self.hearing:
             t = ink.now - self.opened
             spoken = [w for at, w in self.hearing if at <= t]
-            if spoken and spoken[-1] != ink.text:
-                ink.set_text(spoken[-1])
+            if spoken:
+                ink.hear(spoken[-1], tuple(self.settled["connected"]))
             end = self.hearing[-1][0]
             beat = 0.55 + 0.45 * math.sin(t * 13) * math.sin(t * 4.3 + 1)
             ink.loudness.to(beat if 0.15 < t < end + 0.1 else 0)

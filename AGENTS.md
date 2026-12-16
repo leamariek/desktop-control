@@ -7,3 +7,5 @@ Use the smallest check that exercises the changed behavior and its consequential
 Consult [ROADMAP.md](ROADMAP.md) for the release contract and [docs/design.md](docs/design.md) for the interface. The release builder uses an explicit inventory. Keep authoring files out of installable artifacts.
 
 Never add Claude as a co-author. Leave commit and PR attribution empty. Keep local developer hooks and client settings out of Git and release archives.
+
+The interface is the one in the film, one to one, and `desktop_control/ink/` is its only source: the app, the playground and every recording draw from it. After any change there, run `python tools/design.py check`. A difference is a defect unless Lea has approved the new look; only then run `approve` for that scene and say so in the commit.

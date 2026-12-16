@@ -143,6 +143,16 @@ class Presence:
         if was_empty:
             self.origin.set(-self.text_size.horizontalAdvance(text) / 2)
 
+    def hear(self, words: str, names: tuple[str, ...] = ("Claude", "Codex", "Grok")) -> None:
+        """Show what was said so far. A name at the front picks the AI and leaves the sentence."""
+        first, _, rest = words.partition(" ")
+        if first.rstrip(",.:").lower() in (n.lower() for n in names):
+            self.use(next(n for n in names if n.lower() == first.rstrip(",.:").lower()))
+            words = rest
+        words = words[:1].upper() + words[1:]
+        if words != self.text:
+            self.set_text(words)
+
     def close(self) -> None:
         self.open, self.text, self.born, self.caret_on = False, "", [], False
         self.loudness.to(0)

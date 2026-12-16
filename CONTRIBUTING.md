@@ -10,3 +10,5 @@ Good first steps: run `playground/setup`, then `playground/run`, and get a feeli
 | Add a task to the suite | `suite/tasks.py`: a request, a fixture and a checker that reads the result itself |
 
 Keep a change small, say what a person notices, and run the check that could catch its failure: `python -m unittest discover -s tests`. For anything visible, add a short recording to the pull request.
+
+The look is fixed by the pictures in `tests/design/`. `python tools/design.py check` compares the ink with them and needs no display. If your change is meant to alter the look, say so in the pull request and show before and after.
