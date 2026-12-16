@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-    <img src="docs/images/hero-light.png" alt="Desktop Control. Say it once. Claude, Codex or Grok does it on your desktop." width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.png">
+    <img src="assets/hero-light.png" alt="Desktop Control. Say it once. Claude, Codex or Grok does it on your desktop." width="100%">
   </picture>
 </p>
 
@@ -11,36 +11,36 @@
 </p>
 
 <p align="center">
-  <a href="#try-it">Try it</a> &nbsp;·&nbsp; <a href="#how-it-works">How it works</a> &nbsp;·&nbsp; <a href="docs/design.md">Design</a> &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contribute</a>
+  <a href="#try-it">Try it</a> &nbsp;·&nbsp; <a href="#how-it-works">How it works</a> &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-![A drop of ink falls and becomes the full stop of "Say it once."](docs/images/drop.gif)
+![A drop of ink falls and becomes the full stop of "Say it once."](assets/drop.gif)
 
 ## Bring your own AI
 
 Use the subscription you already pay for. No API key, no extra bill, no server of ours in between.
 
-![Settings with Claude, Codex and Grok](docs/images/connect.png)
+![Settings with Claude, Codex and Grok](assets/connect.png)
 
 ## It works where you work
 
 Ask a question about a spreadsheet. It opens the file, searches it, and underlines the answer.
 
-![The ink underlines a margin of 42.0% and notes: two points below Q2](docs/images/find.png)
+![The ink underlines a margin of 42.0% and notes: two points below Q2](assets/find.png)
 
 Ask for a forecast. It types real formulas into real cells, and the chart follows.
 
-![Forecast column filled in, with a new bar in the chart](docs/images/forecast.png)
+![Forecast column filled in, with a new bar in the chart](assets/forecast.png)
 
 Ask for a reply. It writes it in your mail.
 
-![The ink types a reply in a mail window](docs/images/answer.png)
+![The ink types a reply in a mail window](assets/answer.png)
 
 ## One drop, every form
 
 There is no chat window, no floating panel and no icon set. There is one drop of ink, and it is always where the attention is.
 
-![Rest, listen, let go, point, write, draw, tell, think](docs/images/forms.png)
+![Rest, listen, let go, point, write, draw, tell, think](assets/forms.png)
 
 - **Touch the mouse** and it steps aside. Rest, and it goes on.
 - **Speak again** and a second drop falls and joins the first.
@@ -74,7 +74,7 @@ python3 -m suite --run --agent "python3 -m suite.agent"
 | 30 tasks with independent checks | Voice in the new interface |
 | | Wayland, then Windows |
 
-The earlier command bar for Windows and Linux stays available as [0.2.0.dev8](https://github.com/leamariek/desktop-control/releases/tag/v0.2.0.dev8), with [its guide](docs/command-bar.md).
+The earlier command bar for Windows and Linux stays available as [0.2.0.dev8](https://github.com/leamariek/desktop-control/releases/tag/v0.2.0.dev8).
 
 ## How it works
 
@@ -91,7 +91,7 @@ flowchart LR
 | Part | Where |
 | --- | --- |
 | The ink: shapes, motion, sound | [`desktop_control/ink`](desktop_control/ink) |
-| The engine: see, decide, act, look again | [`desktop_control/core`](desktop_control/core), contract in [docs/core.md](docs/core.md) |
+| The engine: see, decide, act, look again | [`desktop_control/core`](desktop_control/core) |
 | The tasks and their checks | [`suite`](suite) |
 
 Each action runs the moment its line arrives, so the first click does not wait for the full answer.

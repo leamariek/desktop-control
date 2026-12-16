@@ -30,12 +30,17 @@ dist/
 *.webm
 *.mov
 playground/films/
-!docs/images/*.png
+!assets/*.png
 !tests/design/*.png
 /demo/
 /social/
 /playground/film.py
-/docs/decisions/
-/docs/PLAN.md
-/docs/INTERACTION.md
-/docs/PARITY.md
+/docs/
+/scene/
+
+# Working files of the people and agents who build this
+/.agents/
+/.claude/
+/.codex/
+/AGENTS.md
+/CLAUDE.md
