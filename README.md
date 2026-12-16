@@ -1,0 +1,74 @@
+# desktop-control
+
+A small, local command bar for Windows and Linux. Pick a window, type or dictate a request, and review the target before anything changes.
+
+Try **Highlight the Settings tab**, then **Open it**. The bar keeps that target for 30 seconds. Confirm the action to select the tab. Press Esc in the bar to disconnect.
+
+## Get started
+
+Use Python 3.11 or newer with a graphical desktop. Run these commands from the repository root.
+
+### Windows
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .
+.\.venv\Scripts\python.exe -m desktop_control
+```
+
+### Linux
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install .
+.venv/bin/python -m desktop_control
+```
+
+Linux window control uses the session accessibility bus. The system interpreter at `/usr/bin/python3` needs the `dbus` module. Debian and Ubuntu provide it through `python3-dbus`. Apps must expose their controls through AT-SPI. Some toolkits and compositors provide only partial access.
+
+## Try it in a disposable window
+
+Select **Choose window** and pick an ordinary local app with an empty text field. The bar lists commands for the controls the app exposes. Use throwaway text while testing.
+
+| Request | What happens |
+| --- | --- |
+| Control a window | Lists eligible open windows |
+| Type in Note: garden plans | Fills an empty field named Note and reads back the value |
+| Highlight the Settings tab | Locates a uniquely named tab and shows a marker on supported displays |
+| Open it | Offers to select the tab you just identified |
+| Click Next | Invokes a supported navigation button. Check the result in the app |
+| Scroll down | Moves a scroll control and checks its position |
+
+Actions require confirmation. A review expires after 30 seconds. An idle selection expires after two minutes. Editing the request cancels pending work. Inspect the result before retrying an interrupted operation.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+Space | Show the bar. Global on Windows if available, app-local on Linux |
+| Ctrl+Shift+Space | Alternate Windows shortcut when available |
+| Ctrl+Shift+W | Choose a window while the bar has focus |
+| Ctrl+G | Open Desktop Guide |
+| Ctrl+D | Dictate a request when local speech is configured |
+| Esc | Stop the current operation in the bar or guide |
+| Ctrl+Q | Quit from the bar |
+
+## Optional dictation
+
+Install the `voice` extra with `python -m pip install ".[voice]"` in your virtual environment. Install FFmpeg and set `DESKTOP_CONTROL_SPEECH_MODEL` to the path of a local faster-whisper English model directory. The app can also use an existing cached faster-whisper-small.en model. It never downloads weights automatically.
+
+On Windows, set `DESKTOP_CONTROL_MICROPHONE` to the exact DirectShow device name. On Linux, use a local PulseAudio or ALSA input. Run `python -m desktop_control --diagnose` to check prerequisites without recording. Dictation starts on request, captures up to five seconds and puts the transcript in the bar for review. Press Enter to continue.
+
+## Control and privacy
+
+The command parser runs locally. There is no hosted service, account, analytics, general shell command, or remote control endpoint. The app uses Windows UI Automation through Windows PowerShell or Linux AT-SPI through D-Bus. It checks control identity and eligibility before requesting an action. A successful click request does not establish the outcome in a different application.
+
+Screen capture starts off. The guide can show the bar or an explicitly selected display. Preview frames remain in memory. The optional experimental `--native-input` mode permits one separately reviewed pointer action on a compatible local display. Keep this mode off for ordinary use. WSL and Wayland disable raw pointer input. Physical keyboard and mouse interference may leave partial changes.
+
+Use only on trusted, reversible controls. Never target terminals, credentials, sensitive documents, payment flows or submission controls. Accessibility providers can mislabel controls. A target application may have side effects when text changes. Keep the destination visible and check each request.
+
+## Testing
+
+```sh
+python -m unittest discover -s tests
+```
+
+The tests use synthetic inputs. Optional recognition tests skip when the local speech stack is missing. Separate manual checks exercised a Qt window on Windows and a GTK window on Linux under WSLg. Standalone Linux desktops, different application toolkits and physical microphone setups need separate validation.

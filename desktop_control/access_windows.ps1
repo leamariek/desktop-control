@@ -1,0 +1,99 @@
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$req=([Console]::In.ReadToEnd()|ConvertFrom-Json)
+$A=[System.Windows.Automation.AutomationElement]
+$T=[System.Windows.Automation.TreeScope]
+$V=[System.Windows.Automation.ValuePattern]
+$R=[System.Windows.Automation.RangeValuePattern]
+$I=[System.Windows.Automation.InvokePattern]
+$S=[System.Windows.Automation.ScrollPattern]
+$all=[System.Windows.Automation.Condition]::TrueCondition
+function Reply($data) { [Console]::WriteLine(($data | ConvertTo-Json -Depth 5 -Compress)); exit 0 }
+function Key($obj) {return ($obj.GetRuntimeId() -join '-')}
+function Eligible($obj) {return ($obj.Current.IsEnabled -and !$obj.Current.IsOffscreen -and !$obj.Current.IsPassword)}
+$wins=@()
+$top=$null
+foreach ($el in $A::RootElement.FindAll($T::Children,$all)){
+ try{
+  $c=$el.Current
+  if($c.ProcessId -eq $req.self -or ($req.only -and $req.only -ne $c.ProcessId) -or ($req.window -and $c.ProcessId -ne $req.window.pid)){continue}
+  if(!$c.Name -or !$c.NativeWindowHandle -or !(Eligible $el) -or $c.ControlType.ProgrammaticName -ne 'ControlType.Window'){continue}
+  $proc=Get-Process -Id $c.ProcessId
+  if($proc.ProcessName -match 'terminal|console|conhost|cmd$|powershell|pwsh|keepass|1password|bitwarden|credential|vault|logon|consent|mintty|wsl|^code$|putty'){continue}
+  $row=@{id=(Key $el);pid=$c.ProcessId;title=$c.Name;start=$proc.StartTime.ToFileTime().ToString()}
+  if($req.op -eq 'windows'){$wins+=$row;continue}
+  if($req.window.id -ceq $row.id -and $req.window.title -ceq $row.title -and $req.window.start -eq $row.start){$top=$el;break}
+ }catch{continue}
+}
+if($req.op -eq 'windows'){Reply @{windows=$wins}}
+if(!$top){throw 'No match'}
+$items=@()
+$control=$null
+foreach($node in $top.FindAll($T::Descendants,$all)){
+ try{
+  if(!(Eligible $node) -or $node.Current.ProcessId -ne $req.window.pid){continue}
+  $c=$node.Current
+  $kind=$null;$pos=$null;$method=''
+  $p=$null
+  if($c.ControlType.ProgrammaticName -in @('ControlType.Edit','ControlType.Document') -and $node.TryGetCurrentPattern($V::Pattern,[ref]$p) -and !$p.Current.IsReadOnly -and $p.Current.Value -ceq ''){$kind='type'}
+  elseif($c.ControlType.ProgrammaticName -eq 'ControlType.TabItem'){
+   if($node.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$p)){$method='select'}
+   elseif($node.TryGetCurrentPattern($I::Pattern,[ref]$p)){$method='invoke'}
+   else{continue}
+   $kind='tab';$b=$c.BoundingRectangle;$pos="$([int]($b.X+$b.Width/2)),$([int]($b.Y+$b.Height/2))"
+  }
+  elseif($c.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $node.TryGetCurrentPattern($I::Pattern,[ref]$p)){$kind='click'}
+  elseif($c.ControlType.ProgrammaticName -eq 'ControlType.ScrollBar' -and $node.TryGetCurrentPattern($R::Pattern,[ref]$p) -and !$p.Current.IsReadOnly){$kind='scroll';$pos=$p.Current.Value;$method='range'}
+  elseif($node.TryGetCurrentPattern($S::Pattern,[ref]$p) -and $p.Current.VerticallyScrollable){$kind='scroll';$pos=$p.Current.VerticalScrollPercent;$method='view'}
+  if(!$kind){continue}
+  $row=@{id=(Key $node);kind=$kind;name=$c.Name;position=$pos;method=$method}
+  $items+=$row
+  if($req.op -eq 'apply' -and $row.id -ceq $req.item.id -and $kind -ceq $req.item.kind -and $c.Name -ceq $req.item.name -and $method -ceq $req.item.method -and $pos -eq $req.item.position){
+    $control=$node;$pattern=$p
+  }
+ }catch{continue}
+}
+if($req.op -eq 'inspect'){Reply @{items=$items}}
+if(!$control -or !(Eligible $control) -or !(Eligible $top) -or $top.Current.Name -cne $req.window.title -or $control.Current.Name -cne $req.item.name){throw 'Changed'}
+if((Get-FileHash -LiteralPath $req.file -Algorithm SHA256).Hash -ne $req.digest -or [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -gt ($req.expires*1000)){throw 'Expired'}
+$ok=$false
+switch ($req.item.kind) {
+ 'type' {
+   if($pattern.Current.Value -cne '' -or $pattern.Current.IsReadOnly){throw 'Not empty'}
+   $pattern.SetValue([string]$req.text)
+   $ok=($pattern.Current.Value -ceq $req.text)
+ }
+ 'tab' {
+   if($req.item.method -eq 'select'){
+     if(!$pattern.Current.IsSelected){$pattern.Select()}
+     $ok=$pattern.Current.IsSelected
+   }else{
+     $parent=[System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($control)
+     if($parent.Current.ControlType.ProgrammaticName -ne 'ControlType.Tab'){throw 'Parent changed'}
+     $pattern.Invoke()
+     Start-Sleep -Milliseconds 180
+     $ok=($parent.Current.Name -ceq $req.item.name)
+   }
+ }
+ 'click' {$pattern.Invoke()}
+ 'scroll' {
+   $prev=$req.item.position
+   if($req.item.method -eq 'range'){
+    $c=$pattern.Current
+    if($prev -ne $c.Value){throw 'Moved'}
+    $dest=[Math]::Min([double]$c.Maximum,[Math]::Max([double]$c.Minimum,($c.Value+$req.direction*[Math]::Max([double]1,$c.LargeChange))))
+    if($dest -eq $prev){throw 'Limit'}
+    $pattern.SetValue($dest)
+    $ok=(($pattern.Current.Value-$prev)*$req.direction -gt 0)
+   }else{
+    if($prev -ne $pattern.Current.VerticalScrollPercent){throw 'Moved'}
+    $amount=if($req.direction -gt 0){'SmallIncrement'}else{'SmallDecrement'}
+    $pattern.Scroll('NoAmount',$amount)
+    $ok=(($pattern.Current.VerticalScrollPercent-$prev)*$req.direction -gt 0)
+   }
+ }
+ default {throw 'Unknown'}
+}
+if($ok){Reply @{result='verified'}}else{Reply @{result='requested'}}

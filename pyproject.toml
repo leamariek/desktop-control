@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "desktop-control"
+version = "0.1.0"
+description = "A local command bar for supervised Windows and Linux desktop actions"
+requires-python = ">=3.11"
+dependencies = ["PyQt5>=5.15.10,<5.16"]
+
+[project.optional-dependencies]
+voice = ["faster-whisper>=1.1,<2"]
+
+[project.gui-scripts]
+desktop-control = "desktop_control.__main__:main"
+
+[tool.setuptools]
+packages = ["desktop_control"]
+
+[tool.setuptools.package-data]
+desktop_control = ["access_windows.ps1"]
