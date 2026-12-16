@@ -1,0 +1,102 @@
+"""Local bar behavior with an isolated window catalog and no desktop access."""
+
+import os
+import time
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PyQt5 import QtWidgets
+from PyQt5.QtTest import QTest
+from desktop_control import access, control
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        self.target = dict(title="Garden notes", pid=9)
+        self.bar = control.Desktop()
+        self.bar.show()
+        self.addCleanup(self.bar.close)
+        self.items = [
+            dict(name="Note", kind="type", id="editor"),
+            dict(name="Settings", kind="tab", id="settings", position="80,120"),
+        ]
+        for method, value in (("windows_list", [self.target]), ("inspect", self.items)):
+            mock = patch.object(access, method, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def wait(self):
+        end = time.monotonic() + 2
+        while self.bar.busy() and time.monotonic() < end:
+            QTest.qWait(10)
+        self.assertFalse(self.bar.busy())
+
+    def send(self, text):
+        self.bar.field.setText(text)
+        self.bar.submit()
+        self.wait()
+
+    def test_first_action_survives_picker(self):
+        self.send("Type in Note: Tulips")
+        p = self.bar
+        self.assertTrue(p.picker)
+        act = p.picker.actions()[0]
+        p.picker.close()
+        act.trigger()
+        self.wait()
+        self.assertEqual(p.review.text, "Tulips")
+        self.assertFalse(p.review.used)
+
+    def test_late_picker_signal_after_stop(self):
+        self.send("Control a window")
+        action = self.bar.picker.actions()[0]
+        self.bar.cancel_current()
+        action.trigger()
+        self.wait()
+        self.assertIsNone(self.bar.selected)
+
+    def test_exact_name_and_explicit_confirmation(self):
+        self.send("In Garden notes, type in Note: Keep This Case.")
+        p = self.bar
+        self.assertTrue(p.review)
+        self.assertEqual(p.review.text, "Keep This Case.")
+        with patch.object(access.Review, "execute", return_value="verified") as execute:
+            self.assertFalse(p.review.used)
+            p.activateWindow()
+            QTest.qWait(30)
+            self.send("")
+            self.assertEqual(execute.call_count, 1)
+
+    def test_never_choose_ambiguous_or_missing_window(self):
+        for catalog in ([self.target, dict(self.target, pid=11)], []):
+            with patch.object(access, "windows_list", return_value=catalog):
+                self.send("In Garden notes, type hello")
+                self.assertIsNone(self.bar.selected)
+                self.assertIsNone(self.bar.review)
+                self.bar.cancel_current()
+
+    def test_reselect_tab_after_pointer_expires(self):
+        self.send("Use Garden notes")
+        self.send("Highlight the Settings tab")
+        self.assertTrue(self.bar.pointed)
+        self.bar.pointed.expires = 0
+        self.bar.expire()
+        self.assertIsNone(self.bar.pointed)
+        self.assertFalse(self.bar.marker.isVisible())
+
+    def test_edit_cancels_review_and_stop_cancels_all(self):
+        self.send("Use Garden notes")
+        self.send("Type Hello")
+        self.assertTrue(self.bar.review)
+        self.bar.edited("Type hi")
+        self.assertIsNone(self.bar.review)
+        self.send("Stop")
+        self.assertIsNone(self.bar.selected)
+
+    def test_no_unsupported_action_in_a_named_request(self):
+        with patch.object(access, "windows_list") as windows:
+            self.send("In Garden notes, send the email")
+            self.assertIsNone(self.bar.review)
+            windows.assert_not_called()

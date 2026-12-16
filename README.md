@@ -1,6 +1,6 @@
 # desktop-control
 
-A small, local command bar for Windows and Linux. Pick a window, type or dictate a request, and review the target before anything changes.
+A small, local command bar for Windows and Linux. Type or dictate a request, choose a window when prompted, and review the target before anything changes.
 
 Try **Highlight the Settings tab**, then **Open it**. The bar keeps that target for 30 seconds. Confirm the action to select the tab. Press Esc in the bar to disconnect.
 
@@ -38,6 +38,10 @@ Select **Choose window** and pick an ordinary local app with an empty text field
 | Open it | Offers to select the tab you just identified |
 | Click Next | Invokes a supported navigation button. Check the result in the app |
 | Scroll down | Moves a scroll control and checks its position |
+
+You can start with an action such as **Scroll down**. Pick the window from the menu that opens. Your request goes directly to review. If you know its exact title, try **Use Garden notes** or **In Garden notes, type in Note: Tulips**. A duplicate title opens a picker. A missing title never falls back to another app.
+
+Press Enter on a visible review or click **Confirm**. Editing the command cancels the previous review. Press Esc to disconnect. Highlighting a tab never selects it on its own.
 
 Actions require confirmation. A review expires after 30 seconds. An idle selection expires after two minutes. Editing the request cancels pending work. Inspect the result before retrying an interrupted operation.
 

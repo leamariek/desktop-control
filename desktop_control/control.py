@@ -35,8 +35,31 @@ class Desktop(Capsule):
             W.QApplication.instance(), "Ctrl+Shift+Space", self.summon
         )
 
+    def listen(self):
+        if self.review:
+            self.clear_info()
+        super().listen()
+
+    def submit(self):
+        # Enter can only confirm an already visible, reviewed action.
+        if (
+            self.review
+            and self.info.isVisible()
+            and not self.field.text().strip()
+            and not self.busy()
+        ):
+            self.apply_review(self.review)
+            return
+        super().submit()
+
     def summon(self):
-        if self._guide is not None or self.review or self.busy() or self.picker:
+        if (
+            self._guide is not None
+            or self.review
+            or self.pointed
+            or self.busy()
+            or self.picker
+        ):
             self.cancel_current()
         self.showNormal()
         self.place()
@@ -54,6 +77,10 @@ class Desktop(Capsule):
             self.cancel_current()
 
     def expire(self):
+        if self.pointed and self.pointed.expires <= time.time():
+            self.pointed = None
+            self.marker.hide()
+            self.display("Highlight expired. Ask me to find the tab again.")
         if (
             self.review
             and self.review.expires <= time.time()
@@ -89,6 +116,7 @@ class Desktop(Capsule):
         self.follow.stop()
         self.talking = False
         self.review = None
+        self.action = None
         self.generation += 1
         gen = self.generation
         event = self.request_cancel = threading.Event()
@@ -129,9 +157,27 @@ class Desktop(Capsule):
         self.safe(lambda: cb(result))
 
     def dispatch(self, text):
-        t = text.strip().rstrip("?!.,").casefold()
+        text = re.sub(
+            r"^(?:please |(?:can|could|would) you (?:please )?)",
+            "",
+            text.strip(),
+            flags=re.I,
+        )
+        t = text.rstrip("?!.,").casefold()
         previous, self.pointed = self.pointed, None
         self.marker.hide()
+        scoped = re.fullmatch(r"(?:in|on) (.{1,110}?),\s*(.+)", text, re.I)
+        use = re.fullmatch(
+            r"(?:use|control|choose|switch to) (.{1,110}?)", text.rstrip(".?!"), re.I
+        )
+        if scoped:
+            try:
+                access.parse(scoped[2])
+            except ValueError:
+                self.display("Try a tab, an empty text field, or a navigation control.")
+                return
+            self.choose(scoped[2], scoped[1])
+            return
         if t == "open it":
             self.field.clear()
             if (
@@ -151,23 +197,25 @@ class Desktop(Capsule):
             "select window",
             "select a window",
             "control an app",
+            "control computer",
+            "choose an app",
+            "show windows",
         ):
             self.choose()
+        elif use:
+            self.choose("", use[1])
         elif re.match(r"^(?:click|type|write|scroll|press|open|highlight)\b", t):
-            self.talking = False
-            if not self.selected or time.monotonic() >= self.until:
-                self.field.clear()
+            try:
+                access.parse(text)
+            except ValueError:
                 self.display(
-                    "Choose a visible window first. Then repeat the request.",
-                    "Choose window",
-                    self.choose,
+                    "Try “Highlight the Settings tab”, “Type hello” or “Scroll down”."
                 )
                 return
-            target = self.selected
-            self.launch_job(
-                lambda event: access.Review(target, text, event),
-                self.point if t.startswith("highlight ") else self.show_review,
-            )
+            if not self.selected or time.monotonic() >= self.until:
+                self.choose(text)
+            else:
+                self.prepare(text)
         else:
             self.selected = self.review = None
             super().dispatch(text)
@@ -192,16 +240,42 @@ class Desktop(Capsule):
             + ". Say or type “Open it” within 30 seconds to review."
         )
 
-    def choose(self):
-        self.cancel_current()
-        self.launch_job(access.windows_list, self.show_windows)
+    def prepare(self, text):
+        target = self.selected
+        self.launch_job(
+            lambda event: access.Review(target, text, event),
+            self.point
+            if text.casefold().startswith("highlight ")
+            else self.show_review,
+        )
 
-    def show_windows(self, targets):
+    def choose(self, request="", title=""):
+        self.cancel_current()
+        self.launch_job(
+            access.windows_list, lambda rows: self.show_windows(rows, request, title)
+        )
+
+    def show_windows(self, targets, request="", title=""):
+        if title:
+            targets = [w for w in targets if w["title"].casefold() == title.casefold()]
+            if len(targets) == 1:
+                self.select(targets[0], request)
+                return
         if not targets:
-            self.display("No compatible windows. Open an accessible app and try again.")
+            self.field.setText(request)
+            self.display(
+                "No matching window. Check the exact title or choose another window."
+                if title
+                else "No compatible windows. Open an accessible app and try again.",
+                "Choose window",
+                lambda: self.choose(request),
+            )
             return
+        generation = self.generation
         self.display(
-            "Choose one window. Only supported controls in that window will be checked."
+            "Choose the window for this request."
+            if request
+            else "Choose one window to inspect."
         )
         menu = W.QMenu(self)
         for target in targets:
@@ -209,7 +283,11 @@ class Desktop(Capsule):
             if sum(t["title"] == title for t in targets) > 1:
                 title += f" ({target['pid']})"
             act = menu.addAction(title.replace("&", "&&"))
-            act.triggered.connect(lambda checked=False, w=target: self.select(w))
+            act.triggered.connect(
+                lambda checked=False, w=target: (
+                    self.select(w, request) if generation == self.generation else None
+                )
+            )
         self.picker = style_menu(menu, self)
         menu.aboutToHide.connect(menu.deleteLater)
         menu.aboutToHide.connect(self.picker_closed)
@@ -218,10 +296,13 @@ class Desktop(Capsule):
     def picker_closed(self):
         self.picker = None
 
-    def select(self, target):
+    def select(self, target, request=""):
         self.selected = target
         self.until = time.monotonic() + 120
-        self.launch_job(lambda event: access.inspect(target, event), self.describe)
+        if request:
+            self.prepare(request)
+        else:
+            self.launch_job(lambda event: access.inspect(target, event), self.describe)
 
     def describe(self, items):
         labels = []
@@ -239,7 +320,7 @@ class Desktop(Capsule):
         if not labels:
             self.selected = None
             self.display(
-                "No supported empty fields, navigation buttons or scroll bars here.",
+                "No supported fields, tabs, navigation buttons or scroll bars here.",
                 "Choose window",
                 self.choose,
             )
@@ -258,6 +339,7 @@ class Desktop(Capsule):
         if self.selected != review.window:
             return
         self.review = review
+        self.field.setFocus()
         label = review.item["name"] or "unnamed control"
         what = {
             "type": "Type “" + review.text + "”",
@@ -266,7 +348,7 @@ class Desktop(Capsule):
             "scroll": "Scroll " + ("down" if review.direction > 0 else "up"),
         }[review.item["kind"]]
         self.display(
-            f"{self.selected['title']}\n{what}   ·   {label}\nOnly confirm a reversible action. Esc stops.",
+            f"{self.selected['title']}\n{what}   ·   {label}\nEnter confirms. Esc stops.",
             "Confirm",
             lambda: self.apply_review(review),
         )

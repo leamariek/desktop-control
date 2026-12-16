@@ -113,6 +113,8 @@ def parse(text):
     if m := re.fullmatch(
         r"(?i)(?:type|write)(?: (?:in|into) ([^:]{1,55}):)? (.{1,140})", t
     ):
+        if not m[1] and re.match(r"(?i)^(?:in|into) [^:]+:", m[2]):
+            raise ValueError("Check the field label and text length.")
         value = m[2].strip()
         if (
             value.isprintable()
