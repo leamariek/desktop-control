@@ -20,6 +20,14 @@ Stop during the second review to pause. Within two minutes choose the same windo
 
 Use Python 3.11 or newer with a graphical desktop. Run these commands from the repository root.
 
+### Use a verified candidate
+
+For the installed tool, run `python tools/stage.py install <candidate-folder>` (use `py -3` on Windows or `python3` on Linux). Use a trusted build from this project. The checksums establish consistency with the local manifest, not a publisher signature. Add `--wheelhouse <folder>` to install dependencies offline. Add `--voice` for the optional local recognizer or, on Windows, `--wsl-voice <distribution> <linux-python>` for a local WSL worker. Linux can use `--qt-libs <folder>` for the listed client libraries when unavailable system-wide. Choose these options on first install of each commit.
+
+Open **Start.cmd** on Windows or run **./start.sh** on Linux. Both launch the selected installed wheel. The launcher stores a per-user pointer and isolated installations in the platform's local application data folder. `python tools/stage.py status` prints build information. `python tools/stage.py rollback` verifies the previous installation and selects it after the running version has closed. The installer does not replace existing shortcuts, register login tasks or start microphone capture.
+
+The following installation commands are for running directly from a development checkout.
+
 ### Windows
 
 ```powershell
@@ -56,6 +64,8 @@ Select **Choose window** and pick an ordinary local app with an empty text field
 | --- | --- |
 | Control a window | Lists eligible open windows |
 | Type in Note: garden plans | Fills an empty field named Note and reads back the value |
+| Replace that with "blue irises" | Reviews a correction to the tool's most recent verified text in this window |
+| Undo that | Reviews a one-step undo of the last verified text edit |
 | Highlight the Settings tab | Locates a uniquely named tab and shows a marker on supported displays |
 | Open it | Offers to select the tab you just identified |
 | Click Next | Invokes a supported navigation button. Check the result in the app |
@@ -66,6 +76,8 @@ You can start with an action such as **Scroll down**. Pick the window from the m
 Press Enter on a visible review or click **Confirm**. Editing the command cancels the previous review. Press Esc to disconnect. You can also ask **Where is the Settings tab?** and then say or type **Do it**. This opens a review for the highlighted tab. You still confirm before selection. If the bar reports a requested action without verification, check the actual result before trying again.
 
 Actions require confirmation. A review expires after 30 seconds. An idle selection expires after two minutes. Editing the request cancels pending work. Inspect the result before retrying an interrupted operation.
+
+Replacement and undo require an unchanged field, window, position and exact text. The bar remembers its own last verified edit in memory for up to two minutes. Stop, disconnection or a new selection clears it. The tool cannot undo arbitrary edits, button actions or application side effects.
 
 | Shortcut | Action |
 | --- | --- |
@@ -78,9 +90,11 @@ Actions require confirmation. A review expires after 30 seconds. An idle selecti
 | Esc | Stop the current operation in the bar or guide |
 | Ctrl+Q | Quit from the bar |
 
+On Windows, summon the bar from a different application and select **Use this window** within 30 seconds. The bar matches the previous process and window handle before inspecting its controls. If the window has changed or the shortcut is already in use, choose a window explicitly. Press the summon key again while the bar is idle to minimize it.
+
 ## Live voice
 
-Choose a window, then press **Ctrl+Shift+D**. Wait for “Listening…” before speaking. Use **Ctrl+Shift+D** again or click the waveform to mute. Typing, losing focus, minimizing or pressing Esc also ends listening. The bar pauses after ten seconds of silence and rejects continuous utterances longer than fifteen seconds.
+Choose a window, then click the microphone or press **Ctrl+Shift+D**. Wait for “Listening…” before speaking. Use **Ctrl+Shift+D** again or click the waveform to mute. Typing, losing focus, minimizing or pressing Esc also ends listening. The bar pauses after ten seconds of silence and rejects continuous utterances longer than fifteen seconds.
 
 The live session uses Qt's default 16 kHz mono input. Interim captions do not execute commands. The completed phrase can locate a control or open a review. Confirm changes by keyboard or button. Entering another phrase during review cancels the previous proposal. If an action was already in flight, check for partial changes before continuing.
 

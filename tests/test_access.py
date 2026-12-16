@@ -19,6 +19,16 @@ class ControlTests(TestCase):
             with self.assertRaises(ValueError):
                 access.match(choices, "tab", "Settings")
 
+    def test_foreground_requires_exact_process_and_handle(self):
+        match = dict(title="Notes", pid=9, handle=15)
+        with patch.object(access, "windows_list", return_value=[match]) as available:
+            self.assertEqual(access.resolve_foreground(Event(), (9, 15)), [match])
+            self.assertEqual(available.call_args.kwargs["only"], 9)
+            for ref in [(9, 17), (11, 15)]:
+                self.assertEqual(access.resolve_foreground(Event(), ref), [])
+        with patch.object(access, "windows_list", return_value=[match, match]):
+            self.assertEqual(access.resolve_foreground(Event(), (9, 15)), [])
+
     def test_empty_field_label_and_literal_text(self):
         self.assertEqual(
             access.parse("Type in Note: garden plans"),

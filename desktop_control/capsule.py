@@ -89,7 +89,7 @@ class Capsule(W.QWidget):
         self.mic = Glyph(
             self, "mic", getattr(commands, "mic_hint", "Voice or typing (Ctrl+D)")
         )
-        self.mic.clicked.connect(self.listen)
+        self.mic.clicked.connect(self.toggle_live)
         self.stop = Glyph(self, "stop", "Stop (Escape)")
         self.stop.clicked.connect(self.cancel_current)
         self.dismiss = Glyph(self, "close", "Minimize")

@@ -13,7 +13,9 @@ class Desktop(Capsule):
 
     def __init__(self, *args, checkpoint=None, **kwargs):
         self.checkpoint = checkpoint
+        self.foreground_ref = None
         self.resumable = False
+        self.last_write = None
         self.selected = None
         self.review = None
         self.pointed = None
@@ -39,10 +41,11 @@ class Desktop(Capsule):
         from desktop_control.hotkey import register_hotkey
 
         self.alternate = register_hotkey(
-            W.QApplication.instance(), "Ctrl+Shift+Space", self.summon
+            W.QApplication.instance(), "Ctrl+Shift+Space", self.shortcut_summon
         )
 
     def listen(self):
+        self.end_watch()
         if self.review and not self.live:
             self.clear_info()
         super().listen()
@@ -58,6 +61,53 @@ class Desktop(Capsule):
             self.apply_review(self.review)
             return
         super().submit()
+
+    def shortcut_summon(self):
+        if (
+            self.isActiveWindow()
+            and self.isVisible()
+            and not self.isMinimized()
+            and not self.busy()
+            and not self.applying
+            and not self.review
+            and not self.live
+            and not self.watching
+            and not self.picker
+        ):
+            self.minimize()
+            return
+        reference = access.foreground()
+        self.summon()
+        if reference and not self.field.text():
+            self.foreground_ref = reference, time.monotonic() + 30
+            self.display(
+                "Inspect the window you just left or choose another.",
+                "Use this window",
+                self.use_foreground,
+            )
+
+    def use_foreground(self):
+        saved = self.foreground_ref
+        self.cancel_current()
+        if not saved or saved[1] <= time.monotonic():
+            self.display(
+                "The previous window is unavailable. Choose one to continue.",
+                "Choose window",
+                self.choose,
+            )
+            return
+
+        def found(rows):
+            if not rows or time.monotonic() >= saved[1]:
+                self.display(
+                    "The previous window is no longer available.",
+                    "Choose window",
+                    self.choose,
+                )
+            else:
+                self.select(rows[0])
+
+        self.launch_job(lambda event: access.resolve_foreground(event, saved[0]), found)
 
     def summon(self):
         if (
@@ -90,6 +140,8 @@ class Desktop(Capsule):
             self.cancel_current()
 
     def expire(self):
+        if self.last_write and self.last_write[1] <= time.monotonic():
+            self.last_write = None
         if not self.watching and self.catalog and self.catalog[2] <= time.monotonic():
             self.clear_marks()
             if not self.field.text() and not self.busy():
@@ -124,7 +176,9 @@ class Desktop(Capsule):
         super().clear_info()
 
     def stop_work(self):
+        self.foreground_ref = None
         self.end_watch()
+        self.last_write = None
         paused = self.resumable
         self.resumable = False
         self.clear_marks()
@@ -181,6 +235,7 @@ class Desktop(Capsule):
         self.applying = False
         if result is None:
             self.selected = None
+            self.last_write = None
             self.display(
                 "Could not verify the action. Check the window before retrying."
                 if applied
@@ -210,8 +265,25 @@ class Desktop(Capsule):
         if redirect:
             text = tasks.navigation("Open " + redirect[1])
         t = text.rstrip("?!.,").casefold()
+        if t in {
+            "use this window",
+            "use this app",
+            "use current window",
+            "use the current window",
+        }:
+            self.use_foreground()
+            return
+        self.foreground_ref = None
         previous, catalog = self.pointed, self.catalog
         self.clear_marks()
+        replace = re.fullmatch(
+            r"(?:replace (?:that|it) with|change (?:that|it) to|make that) (.+)",
+            text,
+            re.I,
+        )
+        if replace or t in ("undo that", "undo my last edit", "undo last edit"):
+            self.revise(replace[1] if replace else None)
+            return
         if t in {
             "watch this window",
             "watch window",
@@ -380,6 +452,36 @@ class Desktop(Capsule):
         self.labels.hide()
         self.marker.hide()
 
+    def revise(self, value):
+        if (
+            not self.last_write
+            or self.last_write[1] <= time.monotonic()
+            or self.selected != self.last_write[0].window
+            or self.until <= time.monotonic()
+        ):
+            self.display("No recent verified text edit in this window.")
+            return
+        verified = self.last_write[0]
+        if value is not None and value[0] in tasks.QUOTES:
+            value, suffix = tasks.quoted(value)
+            if suffix not in ("", ".", "!", "?"):
+                self.display("Review a single replacement at a time.")
+                return
+        if value is not None:
+            if (
+                not value
+                or value == verified.text
+                or access.parse("Type " + value)[2] != value
+            ):
+                self.display("Enter different text for the replacement.")
+                return
+        self.launch_job(
+            lambda event: access.Review(
+                verified.window, value, event, previous=verified
+            ),
+            self.show_review,
+        )
+
     def edited(self, text):
         self.end_watch()
         super().edited(text)
@@ -392,6 +494,10 @@ class Desktop(Capsule):
             self.request_cancel.set()
             self.request_cancel = self.pending = None
         super().live_began()
+
+    def toggle_live(self):
+        self.end_watch()
+        super().toggle_live()
 
     def watch_update(self, items, summary):
         if self.sender() is self.watching and self.watching.window == self.selected:
@@ -646,6 +752,13 @@ class Desktop(Capsule):
             "tab": "Select tab",
             "scroll": "Scroll " + ("down" if review.direction > 0 else "up"),
         }[review.item["kind"]]
+        if review.expected:
+            change = (
+                f"Replace “{review.expected}” with “{review.text}”"
+                if review.text
+                else f"Remove “{review.expected}”"
+            )
+            what = f"Undo edit · {change}" if review.undo else change
         later = f"\nNext for review · {following}" if following else ""
         prefix = "Step 1 verified. " if continuation else ""
         self.display(
@@ -679,6 +792,12 @@ class Desktop(Capsule):
 
     def done(self, review, result, following=""):
         kind = review.item["kind"]
+        if kind == "type":
+            self.last_write = (
+                (review, time.monotonic() + 120)
+                if result == "verified" and review.verified and not review.undo
+                else None
+            )
         if result == "verified" and following and review.window == self.selected:
             self.prepare(tasks.Plan(following), continuation=True)
             return
@@ -690,7 +809,9 @@ class Desktop(Capsule):
         }[kind]
         if result == "verified":
             msg = {
-                "type": "Text verified.",
+                "type": "Edit undone."
+                if getattr(review, "undo", False)
+                else "Text verified.",
                 "scroll": "Scroll position verified.",
                 "tab": "Tab selected.",
             }.get(kind, msg)

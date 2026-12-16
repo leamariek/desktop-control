@@ -51,6 +51,22 @@ class Commands(unittest.TestCase):
         self.assertEqual(p.review.text, "Tulips")
         self.assertFalse(p.review.used)
 
+    def test_summon_requires_explicit_choice(self):
+        with (
+            patch.object(access, "foreground", return_value=(9, 112)),
+            patch.object(self.bar, "isActiveWindow", return_value=False),
+            patch.object(
+                access, "resolve_foreground", return_value=[self.target]
+            ) as resolver,
+        ):
+            self.bar.shortcut_summon()
+            resolver.assert_not_called()
+            self.assertIsNone(self.bar.selected)
+            self.send("Use this window")
+            self.assertEqual(self.bar.selected, self.target)
+            self.assertIsNone(self.bar.review)
+            self.assertIsNone(self.bar.foreground_ref)
+
     def test_late_picker_signal_after_stop(self):
         self.send("Control a window")
         action = self.bar.picker.actions()[0]
@@ -269,6 +285,58 @@ class Commands(unittest.TestCase):
             self.assertIsNone(self.bar.review)
             self.assertIsNone(self.bar.selected)
             self.assertEqual(action.call_count, 1)
+
+    def test_replace_and_undo_only_last_verified_text(self):
+        def respond(req, event):
+            if req["op"] == "inspect":
+                return {"items": self.items}
+            return {"result": "verified"}
+
+        with patch.object(access, "request", side_effect=respond) as native:
+            self.send("In Garden notes, type in Note: Tulips")
+            self.confirm()
+            self.send('Replace that with "Roses"')
+            self.assertEqual(self.bar.review.expected, "Tulips")
+            self.assertEqual(self.bar.review.text, "Roses")
+            self.confirm()
+            self.send("Undo that")
+            self.assertEqual(self.bar.review.expected, "Roses")
+            self.assertEqual(self.bar.review.text, "Tulips")
+            self.confirm()
+            self.send("Undo that")
+            self.assertIsNone(self.bar.review)
+            writes = [
+                c.args[0] for c in native.call_args_list if c.args[0]["op"] == "apply"
+            ]
+            self.assertEqual(
+                [(w["expected"], w["text"]) for w in writes],
+                [("", "Tulips"), ("Tulips", "Roses"), ("Roses", "Tulips")],
+            )
+
+    def test_revision_rejects_manual_change_and_disconnection(self):
+        with patch.object(
+            access, "request", return_value={"result": "verified"}
+        ) as native:
+            self.send("In Garden notes, type in Note: Tulips")
+            self.confirm()
+            native.return_value = {"items": []}
+            self.send('Change that to "Roses"')
+            self.assertIsNone(self.bar.review)
+            self.assertIsNone(self.bar.last_write)
+            self.send("Stop")
+            self.send("Undo that")
+            self.assertIsNone(self.bar.review)
+            self.assertEqual(native.call_count, 2)
+
+    def test_no_undo_of_unverified_input(self):
+        with patch.object(
+            access, "request", return_value={"result": "requested"}
+        ) as native:
+            self.send("In Garden notes, type in Note: Tulips")
+            self.confirm()
+            self.send("Undo that")
+            self.assertIsNone(self.bar.review)
+            self.assertEqual(native.call_count, 1)
 
     def test_restart_offers_only_the_remaining_navigation_once(self):
         with (

@@ -70,6 +70,38 @@ def windows_list(event, only=None):
     ]
 
 
+def foreground():
+    """Remember only the foreground process and handle at a Windows shortcut."""
+    if not windows:
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    api = ctypes.WinDLL("user32", use_last_error=True)
+    api.GetForegroundWindow.restype = wintypes.HWND
+    api.GetWindowThreadProcessId.argtypes = (
+        wintypes.HWND,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    handle = api.GetForegroundWindow()
+    pid = wintypes.DWORD()
+    if not handle or not api.GetWindowThreadProcessId(handle, ctypes.byref(pid)):
+        return None
+    if not pid.value or pid.value == os.getpid():
+        return None
+    return pid.value, int(handle)
+
+
+def resolve_foreground(event, reference):
+    pid, handle = reference
+    matches = [
+        w
+        for w in windows_list(event, only=pid)
+        if w["pid"] == pid and w.get("handle") == handle
+    ]
+    return matches if len(matches) == 1 else []
+
+
 def inspect(target, cancel):
     if not safe_name(target["title"]):
         raise ValueError
@@ -132,10 +164,42 @@ def parse(text):
 
 
 class Review:
-    def __init__(self, target, text, event):
+    def __init__(self, target, text, event, *, previous=None):
         self.window = target
-        kind, label, self.text, self.direction = parse(text)
-        self.item = match(inspect(target, event), kind, label)
+        self.expected = ""
+        self.undo = False
+        if previous is None:
+            kind, label, self.text, self.direction = parse(text)
+            self.item = match(inspect(target, event), kind, label)
+        else:
+            if (
+                previous.window != target
+                or previous.item["kind"] != "type"
+                or not previous.text
+                or not previous.verified
+                or previous.undo
+                or previous.version != snapshot()
+                or event.is_set()
+            ):
+                raise ValueError("Previous write is unavailable")
+            self.undo = text is None
+            self.expected = previous.text
+            self.text = previous.expected if self.undo else text
+            if not self.undo and (
+                parse("Type " + text)[2] != text or text == self.expected
+            ):
+                raise ValueError("Check the new text")
+            self.direction = 0
+            self.item = previous.item.copy()
+            rows = request(
+                dict(
+                    op="inspect", window=target, item=self.item, expected=self.expected
+                ),
+                event,
+            )["items"]
+            if [i for i in rows if i == self.item] != [self.item]:
+                raise ValueError("The field changed")
+        self.verified = False
         self.version = snapshot()
         self.expires = time.time() + 30
         self.used = False
@@ -151,10 +215,11 @@ class Review:
             ):
                 raise ValueError("Expired")
             self.used = True
-        return request(
+        result = request(
             dict(
                 op="apply",
                 item=self.item,
+                expected=self.expected,
                 text=self.text,
                 direction=self.direction,
                 window=self.window,
@@ -164,3 +229,5 @@ class Review:
             ),
             event,
         )["result"]
+        self.verified = result == "verified" and not event.is_set()
+        return result

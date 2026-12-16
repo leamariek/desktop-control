@@ -82,7 +82,7 @@ def main():
     try:
         hints = SimpleNamespace(
             examples=("Control a window",),
-            mic_hint="Dictate (Ctrl+D) · Live voice (Ctrl+Shift+D)",
+            mic_hint="Live voice (Ctrl+Shift+D) · Dictate once (Ctrl+D)",
         )
         bar = Desktop(
             checkpoint=Checkpoint(state / "navigation.json"),
@@ -90,10 +90,10 @@ def main():
             guide_factory=lambda: Guide(access.snapshot, args.native_input, bar),
             commands=hints,
         )
-        bar.binding = register_hotkey(app, "Ctrl+Space", bar.summon)
+        bar.binding = register_hotkey(app, "Ctrl+Space", bar.shortcut_summon)
         if bar.binding is None:
             bar.shortcut = W.QShortcut("Ctrl+Space", bar)
-            bar.shortcut.activated.connect(bar.summon)
+            bar.shortcut.activated.connect(bar.shortcut_summon)
 
         def check():
             if instance.requested():
@@ -104,7 +104,11 @@ def main():
         timer.start(300)
         bar.summon()
         bar.display(
-            "Ctrl+Shift+D for live voice   ·   Ctrl+G for guidance",
+            (
+                "Shortcuts in use. Open this bar from its launcher."
+                if access.windows and bar.binding is None and bar.alternate is None
+                else "Ctrl+Shift+D for voice   ·   Ctrl+G for guidance"
+            ),
             "Choose window",
             bar.choose,
             heading="Choose a window or type a request",

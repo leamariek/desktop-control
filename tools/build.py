@@ -23,6 +23,9 @@ FILES = {
     "tools/build-requirements.txt",
     "tools/check_native.py",
     "tools/check_install.py",
+    "tools/stage.py",
+    "Start.cmd",
+    "start.sh",
     "desktop_control/access_windows.ps1",
     *(
         f"desktop_control/{name}.py"

@@ -22,9 +22,9 @@ foreach ($el in $A::RootElement.FindAll($T::Children,$all)){
   if(!$c.Name -or !$c.NativeWindowHandle -or !(Eligible $el) -or $c.ControlType.ProgrammaticName -ne 'ControlType.Window'){continue}
   $proc=Get-Process -Id $c.ProcessId
   if($proc.ProcessName -match 'terminal|console|conhost|cmd$|powershell|pwsh|keepass|1password|bitwarden|credential|vault|logon|consent|mintty|wsl|^code$|putty'){continue}
-  $row=@{id=(Key $el);pid=$c.ProcessId;title=$c.Name;start=$proc.StartTime.ToFileTime().ToString()}
+  $row=@{id=(Key $el);pid=$c.ProcessId;title=$c.Name;start=$proc.StartTime.ToFileTime().ToString();handle=$c.NativeWindowHandle}
   if($req.op -eq 'windows'){$wins+=$row;continue}
-  if($req.window.id -ceq $row.id -and $req.window.title -ceq $row.title -and $req.window.start -eq $row.start){$top=$el;break}
+  if($req.window.id -ceq $row.id -and $req.window.handle -eq $row.handle -and $req.window.title -ceq $row.title -and $req.window.start -eq $row.start){$top=$el;break}
  }catch{continue}
 }
 if($req.op -eq 'windows'){return @{windows=$wins}}
@@ -37,7 +37,7 @@ foreach($node in $top.FindAll($T::Descendants,$all)){
   $c=$node.Current
   $kind=$null;$pos=$null;$method=''
   $p=$null
-  if($c.ControlType.ProgrammaticName -in @('ControlType.Edit','ControlType.Document') -and $node.TryGetCurrentPattern($V::Pattern,[ref]$p) -and !$p.Current.IsReadOnly -and $p.Current.Value -ceq ''){
+  if($c.ControlType.ProgrammaticName -in @('ControlType.Edit','ControlType.Document') -and $node.TryGetCurrentPattern($V::Pattern,[ref]$p) -and !$p.Current.IsReadOnly -and (!$req.expected -or (Key $node) -ceq $req.item.id) -and [string]::Equals($p.Current.Value,[string]$req.expected,[StringComparison]::Ordinal)){
    $kind='type';$b=$c.BoundingRectangle;$pos="$([int]($b.X+$b.Width/2)),$([int]($b.Y+$b.Height/2))"
   }
   elseif($c.ControlType.ProgrammaticName -eq 'ControlType.TabItem'){
@@ -65,9 +65,9 @@ if((Get-FileHash -LiteralPath $req.file -Algorithm SHA256).Hash -ne $req.digest 
 $ok=$false
 switch ($req.item.kind) {
  'type' {
-   if($pattern.Current.Value -cne '' -or $pattern.Current.IsReadOnly){throw 'Not empty'}
+   if(!$control -or $pattern.Current.IsReadOnly -or ![string]::Equals($pattern.Current.Value,[string]$req.expected,[StringComparison]::Ordinal)){throw 'Changed text'}
    $pattern.SetValue([string]$req.text)
-   $ok=($pattern.Current.Value -ceq $req.text)
+   $ok=[string]::Equals($pattern.Current.Value,[string]$req.text,[StringComparison]::Ordinal)
  }
  'tab' {
    if($req.item.method -eq 'select'){

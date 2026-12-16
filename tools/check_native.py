@@ -21,6 +21,8 @@ def resets():
         for command in sys.stdin:
             if command.strip() == "reset":
                 ready.set()
+        # The disposable window must not outlive a failed parent test.
+        os._exit(0)
 
     threading.Thread(target=reader, daemon=True).start()
     return ready
@@ -176,6 +178,19 @@ def check(trials, scratch, spoken=False):
     child_env = dict(os.environ)
     child_env.pop("QT_QPA_PLATFORM", None)
     binary = sys.executable if access.windows else "/usr/bin/python3"
+    if not access.windows:
+        # Bind GTK to the same accessibility bus as the test, even with two
+        # independent D-Bus sessions sharing a WSLg display.
+        child_env["AT_SPI_BUS_ADDRESS"] = subprocess.check_output(
+            [
+                binary,
+                "-IB",
+                "-c",
+                "import dbus;print(dbus.SessionBus().get_object('org.a11y.Bus','/org/a11y/bus').GetAddress(dbus_interface='org.a11y.Bus'))",
+            ],
+            text=True,
+            timeout=5,
+        ).strip()
     child = subprocess.Popen(
         [binary, "-IB", str(Path(__file__).resolve()), "--fixture", title],
         stdin=subprocess.PIPE,
@@ -320,6 +335,17 @@ def check(trials, scratch, spoken=False):
                 speak(3)
             if actual != [[expected, 0], [expected, 2]] or not events.empty():
                 raise RuntimeError("Unexpected application changes")
+            if not spoken and number % 2:
+                submit('Replace that with "Roses"')
+                submit("")
+                submit("Undo that")
+                submit("")
+                edits = [events.get(timeout=5)[1:] for _ in range(2)]
+                if edits != [["Roses", 2], [expected, 2]]:
+                    raise RuntimeError("Incorrect replacement or undo")
+                submit("Undo that")
+                if bar.review or not events.empty():
+                    raise RuntimeError("Undo was repeated")
             print(
                 json.dumps(
                     {

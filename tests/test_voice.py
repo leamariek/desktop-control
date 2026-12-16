@@ -85,6 +85,15 @@ class Voice(unittest.TestCase):
         self.assertIsNone(self.bar.live)
         self.assertIsNone(self.bar.selected)
 
+    def test_visible_mic_toggles_live_mode(self):
+        with patch.object(voice.LiveVoice, "start") as start:
+            self.bar.mic.click()
+            start.assert_called_once()
+            self.assertTrue(self.bar.mic.recording)
+            self.bar.mic.click()
+            self.assertIsNone(self.bar.live)
+            self.assertFalse(self.bar.mic.recording)
+
     def test_new_speech_supersedes_inspection_without_closing_voice(self):
         from threading import Event
 

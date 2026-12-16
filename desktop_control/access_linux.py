@@ -80,6 +80,17 @@ def run(req):
         return dict(windows=[x for x, _ in targets()])
     [(window, top)] = [(x, o) for x, o in targets() if x == req["window"]]
 
+    def matches_text(obj, path):
+        expected = req.get("expected", "")
+        if not expected:
+            return int(prop(obj, "Text", "CharacterCount")) == 0
+        if path != req["item"]["id"]:
+            return False
+        return (
+            int(prop(obj, "Text", "CharacterCount")) == len(expected)
+            and dbus.Interface(obj, A + "Text").GetText(0, -1) == expected
+        )
+
     def observe():
         todo = list(acc(top).GetChildren())
         seen = set()
@@ -105,7 +116,7 @@ def run(req):
                 and {"EditableText", "Text"} <= caps
                 and int(a.GetState()[0]) & 128
             ):
-                if int(prop(o, "Text", "CharacterCount")) == 0:
+                if matches_text(o, str(ref[1])):
                     kind = "type"
                     if "Component" in caps:
                         x, y, w, h = dbus.Interface(o, A + "Component").GetExtents(
@@ -153,7 +164,7 @@ def run(req):
     ):
         raise ValueError
     if item["kind"] == "type":
-        if int(prop(o, "Text", "CharacterCount")):
+        if not matches_text(o, item["id"]):
             raise ValueError
         if not dbus.Interface(o, A + "EditableText").SetTextContents(req["text"]):
             raise ValueError
