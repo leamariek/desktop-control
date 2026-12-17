@@ -100,7 +100,9 @@ def motion_path(
 
     A gently bent cubic Bezier is walked with a minimum-jerk profile at about `rate`
     events per second. The last point is exactly `end`; the bend stays within
-    12 percent of the distance (at most 72 pixels) of the straight line.
+    12 percent of the distance (at most 72 pixels) of the straight line. Steps that
+    round onto the start or the end point are dropped with their time, so the first
+    event follows one step after the start.
     """
     if speed not in _PACE:
         raise ValueError("unknown speed")
@@ -130,6 +132,8 @@ def motion_path(
             by = u * u * u * y0 + 3 * u * u * s * c1[1] + 3 * u * s * s * c2[1] + s * s * s * y1
             point = (round(bx), round(by))
         if point == previous:
+            if not out:
+                waited = 0.0  # the slow start has not moved a pixel yet: nobody sees this time, so it is not waited
             continue
         out.append((point[0], point[1], waited))
         previous = point
@@ -918,6 +922,8 @@ class X11Body:
                 if not self._lost():
                     self._capture.close()
                     self.libs.XCloseDisplay(self.dpy)
+            hints, self.hints = self.hints, None
+            getattr(hints, "close", lambda: None)()  # its connections and threads
 
     def __enter__(self) -> "X11Body":
         return self
@@ -1171,10 +1177,19 @@ class X11Body:
         raise ValueError(f"not an input action: {kind}")
 
     def _in_text_area(self) -> bool:
-        """Whether the keyboard is in a field of several lines, where Shift with Return breaks the line."""
+        """Whether a line break is sent as Shift with Return: in a field of several lines, and
+        wherever the focus is unknown, because a plain Return there may send."""
         w, h = self.screen_size()
         found = self.focus(Frame(0, w, h, b"", 1.0, 0.0, ""))
-        return found is not None and found.role == "text area"
+        return found is None or found.source == "focus-unsure" or found.role == "text area"
+
+    def can_press(self, combo: str) -> bool:
+        """Whether `combo` names a key this body can press."""
+        try:
+            parse_chord(combo, self._lookup)
+        except ValueError:
+            return False
+        return True
 
     def release_all(self) -> None:
         """Release every key and button we hold and restore remapped keycodes. Never checks alive."""

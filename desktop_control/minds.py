@@ -8,11 +8,12 @@ from __future__ import annotations
 import logging
 import subprocess
 import threading
+import time
 from collections.abc import Iterator, Sequence
 
 from .core.brain import AUTH_PREFIXES, AUTH_VARIABLES, BrainError, ClaudeBrain, _TaskState, child_env
 from .core.model import Control, Frame, Usage
-from .core.place import QUIET, Place, installed
+from .core.place import QUIET, NoAnswer, Place, installed, present
 from .core.rpc import KEYS, CodexBrain, GrokBrain, subscription_env
 
 NAMES = ("Claude", "Codex", "Grok")
@@ -23,6 +24,7 @@ CHECK = {"Claude": (("claude", "auth", "status"), '"authmethod": "claude.ai"'),
          "Grok": (("grok", "models"), "logged in with grok.com")}
 SIGN_IN = {"Claude": ("claude", "auth", "login"), "Codex": ("codex", "login"), "Grok": ("grok", "login", "--oauth")}
 DROP = (*AUTH_PREFIXES, *AUTH_VARIABLES, *KEYS)
+AGAIN = 2.0          # seconds before a no is asked again
 log = logging.getLogger(__name__)
 
 
@@ -30,20 +32,36 @@ def _env() -> dict[str, str]:
     return child_env(subscription_env())
 
 
-def signed_in(name: str) -> bool:
-    """Whether the program is here and signed in with a subscription. Takes up to a few seconds."""
+def _says_yes(name: str) -> bool | None:
     command, yes = CHECK[name]
-    if not installed(command[0]):
-        return False
     place = Place(command[0])
     try:
         said = subprocess.run(place.command(list(command[1:]), drop=DROP), env=_env(), stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, **QUIET)
     except (OSError, subprocess.TimeoutExpired):
-        return False
+        return None
     finally:
         place.clear()
-    return yes in (said.stdout + said.stderr).lower()
+    if yes in (said.stdout + said.stderr).lower():
+        return True
+    log.info("%s check ended with %s and %d characters", name, said.returncode, len(said.stdout + said.stderr))
+    return False
+
+
+def signed_in(name: str) -> bool | None:
+    """Whether the program is here and signed in with a subscription, None when nothing answered in time.
+    A no is asked again once, since a program sometimes says something else for a moment.
+    Takes up to a few seconds, a minute while WSL wakes up."""
+    try:
+        if not present(CHECK[name][0][0]):
+            return False
+    except NoAnswer:
+        return None
+    said = _says_yes(name)
+    if said is False:
+        time.sleep(AGAIN)
+        said = _says_yes(name)
+    return said
 
 
 def sign_in(name: str) -> bool:
@@ -61,7 +79,7 @@ def sign_in(name: str) -> bool:
         return False
     finally:
         place.clear()
-    return signed_in(name)
+    return signed_in(name) is True
 
 
 class Minds:
@@ -76,6 +94,8 @@ class Minds:
         self.state = _TaskState()
         self.last = ""               # who took the last turn of this task
         self.at_work = None
+        self.sending = None          # the brain whose turn runs now
+        self.dropped = None          # dropped while its turn ran
         self.lock = threading.Lock()
 
     def _get(self, name: str):
@@ -100,6 +120,12 @@ class Minds:
             self._get(name).start()
         except BrainError as error:
             self.warmed.discard(name)
+            with self.lock:      # made while WSL was asleep, it may know no way in: the next one is made afresh
+                brain = self.made.pop(name, None)
+                if brain is not None and brain is self.sending:
+                    self.dropped, brain = brain, None      # closed when its turn ends
+            if brain is not None:
+                brain.close()
             log.info("%s is not ready: %s", name, error.kind)      # said when it is asked
 
     def start(self) -> None:
@@ -120,9 +146,17 @@ class Minds:
             text = state.preamble() + "\n\n" + text
         self.last = name
         state.heard(asked)
-        for line in brain.send(text, frame, controls):
-            state.wrote(line.rstrip("\n"))
-            yield line
+        with self.lock:
+            self.sending = brain
+        try:
+            for line in brain.send(text, frame, controls):
+                state.wrote(line.rstrip("\n"))
+                yield line
+        finally:
+            with self.lock:
+                self.sending, gone, self.dropped = None, self.dropped, None      # one turn at a time
+            if gone is not None:
+                gone.close()
 
     def interrupt(self) -> None:
         if self.at_work is not None:
@@ -132,5 +166,8 @@ class Minds:
         return self._get(self.name).usage()
 
     def close(self) -> None:
-        for brain in list(self.made.values()):
-            brain.close()
+        with self.lock:
+            brains, self.dropped = [*self.made.values(), self.dropped], None
+        for brain in brains:
+            if brain is not None:
+                brain.close()

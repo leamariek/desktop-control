@@ -47,6 +47,7 @@ not mean.
 Grammar, one action per line, nothing else on the line:
 click X Y        click #N        double X Y | double #N    right X Y | right #N
 move X Y         drag X1 Y1 X2 Y2         scroll X Y DX DY
+                 (scroll: DX DY in notches of the wheel, right and down positive, 40 at most)
 type TEXT        (the rest of the line; write \\n for Enter inside text, \\\\ for a backslash)
 key COMBO        e.g. key ctrl+s, key enter, key alt+tab
 wait MS          (2000 at most)

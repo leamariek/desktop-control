@@ -85,12 +85,10 @@ Click into the window and press **Ctrl+Space**. Try *Answer Mara with the Decemb
 
 | | Now |
 | --- | --- |
-| **Claude** | Works on Windows and Linux. Shows an answer about 2 seconds after the request is sent |
-| **Codex** | The same. 26 of the 30 suite tasks on Linux |
-| **Grok** | Works on both and is slower: 3 to 8 seconds to the first action on Windows |
-| **Voice** | Tested on Linux with synthetic speech. Not tested with a real microphone, and not yet on Windows |
-| **Windows** | New. All three AIs wrote and sent a reply in a test page. Other programs are untested, and so is a second screen |
-| **Known problems** | It sometimes asks about a harmless click, and sometimes asks twice before it sends |
+| **Claude and Codex** | Work on Windows and Linux. The first action comes 1 to 4 seconds after the request is sent |
+| **Grok** | Works on both. Usually 4 to 10 seconds to the first action, at busy times on xAI's side over 20 |
+| **Voice** | Tested on Linux with synthetic speech, not yet with a real microphone or on Windows. It sometimes mishears a word |
+| **Windows** | New. Tested with a mail page in Edge. Office, Outlook, Explorer and a second screen are built in but untested there |
 | **Not yet** | Wayland |
 
 The [roadmap](ROADMAP.md) has the rest. The earlier command bar for Windows and Linux is [0.2.0.dev8](https://github.com/leamariek/desktop-control/releases/tag/v0.2.0.dev8).

@@ -12,7 +12,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from functools import lru_cache
+import threading
+import time
 
 WINDOWS = sys.platform == "win32"
 QUIET = {"creationflags": 0x08000000} if WINDOWS else {}      # no console window for a child
@@ -43,19 +44,52 @@ def _inside(job: dict) -> list[str]:
             pack(INSIDE), pack(json.dumps(job))]
 
 
-@lru_cache(maxsize=None)
+class NoAnswer(Exception):
+    """WSL did not answer: it may still be waking up. Ask again later."""
+
+
+_known: dict[str, bool] = {}      # only what WSL itself answered
+_failed: dict[str, float] = {}    # when a look last failed: it is not repeated for AGAIN seconds
+_looks: dict[str, threading.Lock] = {}
+_guard = threading.Lock()
+AGAIN = 5.0
+
+
 def _in_wsl(name: str) -> bool:
     if not WINDOWS or shutil.which("wsl.exe") is None:
         return False
-    try:
-        return subprocess.run(_inside({"name": name, "look": True}), stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=30, **QUIET).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+    if name in _known:
+        return _known[name]
+    with _guard:
+        look = _looks.setdefault(name, threading.Lock())
+    with look:      # one look for each program: whoever asks meanwhile waits for its answer
+        if name not in _known:
+            if time.monotonic() - _failed.get(name, -AGAIN) < AGAIN:
+                raise NoAnswer(name)
+            try:
+                code = subprocess.run(_inside({"name": name, "look": True}), stdin=subprocess.DEVNULL,
+                                      capture_output=True, timeout=30, **QUIET).returncode
+            except (OSError, subprocess.TimeoutExpired) as error:
+                _failed[name] = time.monotonic()
+                raise NoAnswer(name) from error
+            if code not in (0, 127):      # 127: looked and not found. Anything else is WSL itself failing
+                _failed[name] = time.monotonic()
+                raise NoAnswer(f"{name}: {code}")
+            _known[name] = code == 0
+    return _known[name]
+
+
+def present(name: str) -> bool:
+    """Whether the program is here. Raises NoAnswer when WSL did not answer."""
+    return shutil.which(name) is not None or _in_wsl(name)
 
 
 def installed(name: str) -> bool:
-    return shutil.which(name) is not None or _in_wsl(name)
+    """Whether the program is here. Without an answer, it is not, for now."""
+    try:
+        return present(name)
+    except NoAnswer:
+        return False
 
 
 class Place:
@@ -70,7 +104,7 @@ class Place:
 
     def command(self, args: list[str], files: dict[str, str] | None = None, env: dict[str, str] | None = None,
                 drop: tuple[str, ...] = ()) -> list[str]:
-        if not self.local and _in_wsl(self.name):
+        if not self.local and installed(self.name):
             return _inside({"name": self.name, "args": args, "files": files or {}, "env": env or {}, "drop": drop,
                             "folder": self.folder})
         for name, text in (files or {}).items():

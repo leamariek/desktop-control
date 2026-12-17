@@ -28,6 +28,7 @@ REVERSIBLE = frozenset({"move", "wait", "look", "say", "ask", "review"}) | OVERL
 
 MAX_LINE = 4096
 MAX_WAIT = 2000
+MAX_SCROLL = 40  # wheel notches on each axis
 
 _N = r"(\d{1,6})"
 _S = r"(-?\d{1,6})"
@@ -65,7 +66,9 @@ class Refusal:
     line: int
 
 
-REFUSAL_REASONS = frozenset({"unknown-verb", "bad-arguments", "bad-escape", "too-long", "incomplete", "too-long-wait"})
+REFUSAL_REASONS = frozenset(
+    {"unknown-verb", "bad-arguments", "bad-escape", "too-long", "incomplete", "too-long-wait", "too-far"}
+)
 
 
 class Malformed(ValueError):
@@ -142,6 +145,10 @@ def parse_line(line: str, frame_id: int, generation: int) -> Action | None:
         if ms > MAX_WAIT:
             raise Malformed("too-long-wait")
         args = (ms,)
+    elif verb == "scroll":
+        args = tuple(int(g) for g in groups)
+        if abs(int(args[2])) > MAX_SCROLL or abs(int(args[3])) > MAX_SCROLL:
+            raise Malformed("too-far")  # never shortened: the model is told and looks again
     elif verb in ("point", "note"):
         args = (int(groups[0]), int(groups[1]), groups[2])
     elif verb in ("ask", "say", "review", "done", "fail"):

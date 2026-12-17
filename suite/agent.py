@@ -1,4 +1,4 @@
-"""The suite's agent: the real core (Engine, X11Body and Claude, Codex or Grok) behind the runner protocol.
+"""The suite's agent: the app's core (Engine, linux.Body, MANNERS and Claude, Codex or Grok) behind the runner protocol.
 
     python3 -m suite --run --agent "python3 -m suite.agent"
 
@@ -132,6 +132,10 @@ def serve(lines: Iterable[str], engine, printer: Printer) -> None:
         printer.stopping()
         engine.stop()
         engine.close()
+        target = os.environ.get("SUITE_TIMING")
+        if target and hasattr(engine, "log"):  # kinds, codes and times only (rule 6)
+            with open(target, "w", encoding="utf-8") as out:
+                json.dump(engine.log.entries, out)
         close = getattr(engine.body, "close", None)
         if close is not None:
             close()
@@ -139,14 +143,21 @@ def serve(lines: Iterable[str], engine, printer: Printer) -> None:
 
 
 def build(display: str, printer: Printer):
+    """The app's brain and body without the ink: its MANNERS and linux.Body, which
+    asks the window under the pointer. Imported here, so that refusing :0 needs no Qt."""
+    from types import SimpleNamespace
+
+    from desktop_control import linux
+    from desktop_control.app import MANNERS
     from desktop_control.core.brain import ClaudeBrain
     from desktop_control.core.rpc import CodexBrain, GrokBrain
     from desktop_control.core.engine import Engine
-    from desktop_control.core.x11 import X11Body
 
-    body = CountingBody(X11Body(display), printer)
+    os.environ["DISPLAY"] = display  # linux.Body reads it from the environment
+    body = CountingBody(linux.Body(SimpleNamespace(covered=(), own=set())), printer)
     brains = {"claude": ClaudeBrain, "codex": CodexBrain, "grok": GrokBrain}
-    return Engine(brains[(sys.argv[1:] or ["claude"])[0]](), body, on_event=printer.on_event)
+    brain = brains[(sys.argv[1:] or ["claude"])[0]](system_prompt=MANNERS)
+    return Engine(brain, body, on_event=printer.on_event)
 
 
 def _write(line: str) -> None:

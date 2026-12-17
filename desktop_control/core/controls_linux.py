@@ -12,6 +12,7 @@ exception for the engine. Names are read; text contents never are.
 from __future__ import annotations
 
 import os
+import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Sequence
@@ -44,11 +45,13 @@ ROLE_NUMBERS = {
     "label": 29, "list item": 32, "menu": 33, "menu item": 35, "page tab": 37,
     "password text": 40, "push button": 43, "radio button": 44, "radio menu item": 45,
     "slider": 51, "spin button": 52, "table cell": 56, "text": 61, "toggle button": 62,
-    "paragraph": 73, "entry": 79, "heading": 83, "section": 85, "link": 88, "tree item": 91,
+    "paragraph": 73, "entry": 79, "heading": 83, "section": 85, "link": 88, "tree item": 91, "document web": 95,
 }
 TOP_ROLES = frozenset({"frame", "window", "dialog", "alert", "file chooser"})
 POPUP_ROLES = frozenset({"window", "popup menu", "menu", "tool tip", "dialog", "alert"})
 MAX_NAME = 80
+SIDE_BY_SIDE = 8  # connections a reader reads over at once
+AGAIN = 30.0  # seconds until an application whose Collection did not answer is asked again
 # These open a message where nothing is written yet, and send one where something is.
 OPENERS = frozenset({"reply", "reply all", "forward", "antworten", "allen antworten", "weiterleiten"})
 
@@ -111,54 +114,136 @@ def _outside(box: Box | None, screen: tuple[int, int]) -> bool:
     return x + w <= 0 or y + h <= 0 or x >= screen[0] or y >= screen[1]
 
 
+def _folded(node: Node) -> bool:
+    """A menu bar of no height or no width. LibreOffice keeps such a second one, whose entries
+    report the boxes of an older layout: File twice, and Help where Window lies."""
+    if node.role != "menu bar" or node.box is None:
+        return False
+    w, h = node.box[2:]
+    return min(w, h) <= 0 < max(w, h)
+
+
+PORTION = 32  # elements read side by side between two looks at the clock
+LATE = object()  # a reading that did not start because the time was up, or that failed
+
+
+class Pool:
+    """Trees that read side by side, each over its own connection and each used by one thread only.
+
+    `make` opens one tree; a thread opens its own on its first task, so nothing is
+    opened before the first reading. A task that starts after `late()` says so, and
+    one silent application costs one call timeout, not one per element.
+    """
+
+    def __init__(self, make: Callable[[], Any], size: int = 8):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self._make = make
+        self._local = threading.local()
+        self._opened: list[Any] = []
+        self._executor = ThreadPoolExecutor(size, thread_name_prefix="atspi")
+
+    def _run(self, call: Callable[[Any, Any], Any], item: Any, late: Callable[[], bool]) -> Any:
+        if late():
+            return LATE
+        try:
+            tree = getattr(self._local, "tree", None)
+            if tree is None:
+                tree = self._local.tree = self._make()
+                self._opened.append(tree)
+            return call(tree, item)
+        except Exception:
+            return LATE
+
+    def each(self, call: Callable[[Any, Any], Any], items: Sequence[Any], late: Callable[[], bool]) -> list[Any]:
+        """`call(tree, item)` for every item, side by side; the answers in the order of `items`."""
+        return list(self._executor.map(lambda item: self._run(call, item, late), items))
+
+    def close(self) -> None:
+        self._executor.shutdown(wait=True, cancel_futures=True)
+        for tree in self._opened:
+            getattr(tree, "close", lambda: None)()
+        self._opened.clear()
+
+
+def _each(tree: Tree, pool: Pool | None, call: Callable[[Any, Any], Any], items: Sequence[Any],
+          late: Callable[[], bool]) -> list[Any]:
+    if pool is None:
+        return [call(tree, item) for item in items]
+    return pool.each(call, items, late)
+
+
+def _below(node: Node, depth: int, limits: Limits, screen: tuple[int, int]) -> tuple[bool, int | None, bool]:
+    """Whether the walk reads the children of `node`, how many at most, and whether it cuts some."""
+    if is_control(node) and node.role not in SURFACE_ROLES | {"menu", "combo box", "list item", "tree item", "page tab"}:
+        return False, None, False  # a button's inner label is not another control
+    if _outside(node.box, screen) or _folded(node):
+        return False, None, False
+    if depth + 1 > limits.depth:
+        return False, None, True
+    if node.child_count > limits.children:
+        return True, limits.children, True  # huge tables and lists: the first children only, and say so
+    return node.child_count > 0, None, False
+
+
 def walk(
     tree: Tree,
     roots: Iterable[Any],
     limits: Limits,
     screen: tuple[int, int],
     clock: Callable[[], float] = time.monotonic,
+    pool: Pool | None = None,
 ) -> tuple[list[Node], bool]:
     """Breadth-first read of showing nodes under `roots`. Returns controls and completeness.
 
     Nodes that are not showing are not entered; neither are containers whose
     extents lie wholly off screen. Of a node with more than `limits.children`
     children only the first ones are read. Stops at the node, depth, control or
-    time limit; any of these cuts reports the
-    reading as incomplete.
+    time limit; any of these cuts reports the reading as incomplete.
+
+    With a `pool`, portions of the queue are read side by side and the clock is
+    looked at between them; the result is the one a reading one by one gives.
     """
     deadline = clock() + limits.seconds
+    late = lambda: clock() >= deadline  # noqa: E731
+    step = PORTION if pool is not None else 1
     queue: deque[tuple[Any, int]] = deque((r, 0) for r in roots)
     seen: set[Any] = set()
     found: list[Node] = []
     visited = 0
     complete = True
     while queue:
-        if visited >= limits.nodes or len(found) >= limits.controls or clock() >= deadline:
+        if visited >= limits.nodes or len(found) >= limits.controls or late():
             return found, False
-        ref, depth = queue.popleft()
-        if ref in seen:
-            continue
-        seen.add(ref)
-        visited += 1
-        node = tree.node(ref, want_box=True)
-        if node is None or not has(node.states, SHOWING):
-            continue
-        if is_control(node):
-            found.append(node)
-            if node.role not in SURFACE_ROLES | {"menu", "combo box", "list item", "tree item", "page tab"}:
-                continue  # a button's inner label is not another control
-        if _outside(node.box, screen):
-            continue
-        if depth + 1 > limits.depth:
-            complete = False
-            continue
-        if node.child_count > limits.children:
-            # Huge tables and lists: the first children only, and say so.
-            complete = False
-            for child in tree.children(ref, limits.children)[: limits.children]:
-                queue.append((child, depth + 1))
-        elif node.child_count:
-            for child in tree.children(ref):
+        portion: list[tuple[Any, int]] = []
+        while queue and len(portion) < min(step, limits.nodes - visited):
+            ref, depth = queue.popleft()
+            if ref not in seen:
+                seen.add(ref)
+                portion.append((ref, depth))
+        visited += len(portion)
+        nodes = _each(tree, pool, lambda t, item: t.node(item[0], want_box=True), portion, late)
+        plans = [
+            _below(node, depth, limits, screen) if node is not None and node is not LATE and has(node.states, SHOWING)
+            else (False, None, False)
+            for (_, depth), node in zip(portion, nodes)
+        ]
+        wanted = [(i, portion[i][0], limit) for i, (read, limit, _) in enumerate(plans) if read]
+        lists = _each(tree, pool, lambda t, job: t.children(job[1]) if job[2] is None
+                      else t.children(job[1], job[2])[: job[2]], wanted, late)
+        children = {i: found_ for (i, _, _), found_ in zip(wanted, lists)}
+        for i, ((_, depth), node) in enumerate(zip(portion, nodes)):
+            if node is LATE or (i and len(found) >= limits.controls):
+                return found, False
+            if node is None or not has(node.states, SHOWING):
+                continue
+            if is_control(node):
+                found.append(node)
+            complete = complete and not plans[i][2]
+            below = children.get(i, ())
+            if below is LATE:
+                return found, False
+            for child in below:
                 queue.append((child, depth + 1))
     return found, complete
 
@@ -248,6 +333,9 @@ class AtspiTree:
         self.dbus = dbus
         self.bus = bus
         self.timeout = timeout
+
+    def close(self) -> None:
+        self.bus.close()
 
     def _obj(self, ref):
         return self.bus.get_object(ref[0], ref[1], introspect=False)
@@ -346,6 +434,18 @@ class AtspiTree:
             return None
         return [(str(b), str(p)) for b, p in found if str(p) != NULL_PATH]
 
+    def parent(self, ref) -> Any | None:
+        found = self._obj(ref).Get(A + "Accessible", "Parent", dbus_interface=PROPS, timeout=self.timeout)
+        found = (str(found[0]), str(found[1]))
+        return None if found[1] == NULL_PATH or found == REGISTRY else found
+
+    def attributes(self, ref) -> dict[str, str]:
+        """The toolkit's object attributes, such as Chrome's `tag`, `xml-roles` and `text-input-type`."""
+        try:
+            return {str(k): str(v) for k, v in self._call(ref, "Accessible", "GetAttributes").items()}
+        except self.dbus.DBusException:
+            return {}
+
     def pid(self, bus_name: str) -> int | None:
         try:
             return int(
@@ -357,25 +457,27 @@ class AtspiTree:
             return None
 
 
+def bus_address() -> str:
+    """The accessibility bus's address, asked of the session bus."""
+    import dbus
+
+    session = dbus.SessionBus(private=True)
+    try:
+        return str(session.get_object("org.a11y.Bus", "/org/a11y/bus").GetAddress(dbus_interface="org.a11y.Bus", timeout=2))
+    finally:
+        session.close()
+
+
 def connect(address: str | None = None):
     """The accessibility bus: from `address`, else asked of the session bus."""
     import dbus
 
-    if address is None:
-        session = dbus.SessionBus(private=True)
-        try:
-            address = str(
-                session.get_object("org.a11y.Bus", "/org/a11y/bus").GetAddress(
-                    dbus_interface="org.a11y.Bus", timeout=2
-                )
-            )
-        finally:
-            session.close()
-    return dbus.bus.BusConnection(address)
+    return dbus.bus.BusConnection(address or bus_address())
 
 
 class Reader:
-    """Reads numbered hints for a frame. One instance keeps one bus connection."""
+    """Reads numbered hints for a frame. One instance keeps one bus connection, and from its
+    first reading on a pool of `SIDE_BY_SIDE` more; `close` or dropping it closes them."""
 
     def __init__(
         self,
@@ -389,15 +491,39 @@ class Reader:
         self.exclude = {os.getpid(), *exclude_pids}
         self.clock = clock
         self._tree: AtspiTree | None = None
+        self._pool: Pool | None = None
         self.complete = True  # whether the last reading saw everything it looked for
         self._focused: Any = None  # the element `focus` found last
         self.path = ""  # "collection", "walk" or "" (nothing read); for tests and diagnostics
-        self._slow: set[str] = set()  # applications whose Collection does not answer in time
+        self._slow: dict[str, float] = {}  # application -> until when its Collection is not asked
+
+    def _is_slow(self, application: str) -> bool:
+        return self._slow.get(application, 0.0) > self.clock()
 
     def _connect(self) -> AtspiTree:
         if self._tree is None:
+            self.address = self.address or bus_address()
             self._tree = AtspiTree(connect(self.address), self.limits.call_timeout)
         return self._tree
+
+    def _side_by_side(self) -> Pool:
+        if self._pool is None:
+            address, timeout = self.address, self.limits.call_timeout  # the pool must not hold the reader
+            self._pool = Pool(lambda: AtspiTree(connect(address), timeout), SIDE_BY_SIDE)
+        return self._pool
+
+    def close(self) -> None:
+        pool, tree, self._pool, self._tree = self._pool, self._tree, None, None
+        if pool is not None:
+            pool.close()
+        if tree is not None:
+            tree.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def roots(
         self, tree, deadline: float, screen: tuple[int, int] = (1 << 30, 1 << 30), active: Active | None = None
@@ -418,8 +544,8 @@ class Reader:
             if self.clock() >= deadline:
                 break
             pid = tree.pid(app[0])
-            if pid is None or pid in self.exclude:
-                continue
+            if pid is None or pid in self.exclude or (active is not None and pid != active[0]):
+                continue  # never chosen, and not asked: an application that hangs costs only its own reading
             tops: list[tuple[Any, Node]] = []
             for ref in tree.children(app):
                 if ref[0] != app[0]:
@@ -446,12 +572,14 @@ class Reader:
     def controls(self, frame: Frame, active: Active | None = None) -> list[Control]:
         try:
             tree = self._connect()
+            pool = self._side_by_side()
         except Exception:
             self.complete, self.path = False, ""
             return []
-        return self.read(tree, frame, active)
+        return self.read(tree, frame, active, pool)
 
-    def read(self, tree, frame: Frame, active: Active | None = None) -> list[Control]:
+    def read(self, tree, frame: Frame, active: Active | None = None, pool: Pool | None = None) -> list[Control]:
+        """The controls of the active window. With a `pool`, elements are read side by side."""
         limits = self.limits
         start = self.clock()
         deadline = start + limits.seconds
@@ -464,14 +592,15 @@ class Reader:
         refs: list[Any] = []
         if fast is not None and roots:
             for root in roots:
-                if root[0] not in self._slow and getattr(tree, "heavy", lambda _: False)(root):
-                    self._slow.add(root[0])
-                if root[0] in self._slow:
+                if not self._is_slow(root[0]) and getattr(tree, "heavy", lambda _: False)(root):
+                    self._slow[root[0]] = float("inf")
+                if self._is_slow(root[0]):
                     refs = []
                     break
                 found = fast(root, sorted(CONTROL_ROLES | MAYBE_ROLES | SURFACE_ROLES), limits.collection)
                 if found is None:
-                    self._slow.add(root[0])  # a huge table, or no Collection: walk instead
+                    # A huge table, no Collection, or an application that hangs: walk, and ask again later.
+                    self._slow[root[0]] = self.clock() + AGAIN
                     refs = []
                     break
                 refs.extend(found)
@@ -479,13 +608,21 @@ class Reader:
                 complete = False
         if refs:
             path = "collection"
-            for ref in refs:
-                if self.clock() >= deadline or len(nodes) >= limits.controls:
-                    complete = False
+            late = lambda: self.clock() >= deadline  # noqa: E731
+            step, start, cut = (PORTION if pool is not None else 1), 0, False
+            while start < len(refs) and not cut:
+                if late() or len(nodes) >= limits.controls:
+                    cut = True
                     break
-                node = tree.node(ref, want_box=True)
-                if node is not None and is_control(node) and not _outside(node.box, screen):
-                    nodes.append(node)
+                read = _each(tree, pool, lambda t, ref: t.node(ref, want_box=True), refs[start:start + step], late)
+                start += step
+                for i, node in enumerate(read):
+                    if node is LATE or (i and len(nodes) >= limits.controls):
+                        cut = True
+                        break
+                    if node is not None and is_control(node) and not _outside(node.box, screen):
+                        nodes.append(node)
+            complete = complete and not cut
             # A match lists what lies below a root, not the root itself.
             tops = [tree.node(root) for root in roots]
             nodes = [n for n in tops if n is not None and n.role in SURFACE_ROLES and n.box] + nodes
@@ -496,7 +633,7 @@ class Reader:
                 controls=limits.controls, seconds=max(0.0, deadline - self.clock()),
                 call_timeout=limits.call_timeout, collection=limits.collection,
             )
-            nodes, complete = walk(tree, roots, budget, screen, self.clock)
+            nodes, complete = walk(tree, roots, budget, screen, self.clock, pool)
         self.complete, self.path = complete, path
         return number(nodes, frame, limits.controls)
 
@@ -586,7 +723,7 @@ class Reader:
             deadline = self.clock() + 0.4
             screen = (round(frame.width * frame.scale), round(frame.height * frame.scale))
             for root in reversed(self.roots(tree, deadline, screen, active)):
-                if root[0] in self._slow or tree.heavy(root):
+                if self._is_slow(root[0]) or tree.heavy(root):
                     # LibreOffice cannot be asked. In its document window the keys go to the document;
                     # a dialog is a window of its own and stays unknown.
                     top = tree.node(root)
@@ -600,9 +737,65 @@ class Reader:
                 if nodes:
                     node = nodes[-1]
                     self._focused = node.ref
-                    if node.role in ("entry", "text") and has(node.states, MULTI_LINE):
-                        node = replace(node, role="text area")  # Shift with Return only breaks the line here
-                    return _as_control(node, _box(tree, node), frame, "focus")
+                    node, source = self._field(tree, root, node, deadline)
+                    if len(nodes) > 1:
+                        source = "focus-unsure"  # Chrome keeps the old focus marked: the address bar or the page
+                    return _as_control(node, _box(tree, node), frame, source)
+        except Exception:
+            return None
+        return None
+
+    def _field(self, tree, root: Any, node: Node, deadline: float) -> tuple[Node, str]:
+        """The focused node as the guard needs it, and where it lies.
+
+        `focus-search` is a search field, or a single-line field of a browser outside its page
+        (the address bar). `focus-page` is any other field inside a page, where Enter may send.
+        `focus` is everything else. `focus-unsure` is a field whose place could not be read.
+        """
+        editable = node.role in ("section", "paragraph") and has(node.states, EDITABLE)
+        if node.role not in ("entry", "text", "password text") and not editable:
+            return node, "focus"
+        page = self._in_page(tree, node.ref, deadline)
+        if page is None:
+            # Too deep or too slow to read up to the page: a window that holds one counts as a page.
+            found = tree.matches(root, ("document web",), 1, timeout=self._left(deadline))
+            if found is None:
+                return node, "focus-unsure"
+            page = True if found else None
+        if node.role in ("entry", "text") and has(node.states, MULTI_LINE):
+            node = replace(node, role="text area")  # Shift with Return only breaks the line here
+        elif editable and page:
+            node = replace(node, role="text area")  # a page's own editor: several lines
+        attributes = tree.attributes(node.ref)
+        if attributes.get("text-input-type") == "search" or "searchbox" in attributes.get("xml-roles", "").split():
+            return node, "focus-search"
+        if page:
+            return node, "focus-page"
+        if page is False and node.role == "entry" and tree.matches(root, ("document web",), 1,
+                                                                   timeout=self._left(deadline)):
+            return node, "focus-search"
+        return node, "focus"
+
+    def _left(self, deadline: float) -> float:
+        """The time a last question may take: what is left, but at least 0.1 s."""
+        return max(0.1, deadline - self.clock())
+
+    def _in_page(self, tree, ref: Any, deadline: float) -> bool | None:
+        """Whether an element lies inside a web page, or None when that could not be read in time."""
+        try:
+            for _ in range(48):
+                ref = tree.parent(ref)
+                if ref is None:
+                    return False
+                if self.clock() >= deadline:
+                    return None
+                above = tree.node(ref, want_box=False)
+                if above is None:
+                    return None
+                if above.role == "document web":
+                    return True
+                if above.role in ("frame", "application"):
+                    return False  # not "dialog": a page holds dialogs of its own
         except Exception:
             return None
         return None

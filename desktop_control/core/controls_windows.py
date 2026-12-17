@@ -23,8 +23,15 @@ ROLES = {
 }
 CONTROLS = (50000, 50002, 50003, 50004, 50005, 50007, 50011, 50013, 50015, 50016, 50019, 50024, 50029, 50031, 50032)
 NAME, KIND, BOX, PASSWORD, OFFSCREEN, READ_ONLY, CLASS, ARIA = 30005, 30003, 30001, 30019, 30022, 30046, 30012, 30102
+ARIA_ROLE, RUNTIME = 30101, 30000
 INVOKE, TOGGLE, SELECT, EXPAND, VALUE, MODAL = 30031, 30041, 30036, 30028, 30043, 30077
+# Not Outlook: in a list of mails Delete deletes mail.
 WRITERS = frozenset({"winword.exe", "excel.exe", "powerpnt.exe", "soffice.bin"})
+BROWSERS = frozenset({"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"})
+# Kinds left out by the class of the window: Excel's cells and Explorer's rows and entries would fill the list.
+# The AI sees them in the picture, and `probe` still identifies a click there.
+LEFT_OUT = {"XLMAIN": (50029,), "CabinetWClass": (50004, 50007)}
+DESKTOP = "#32769"      # the class of the root of UI Automation
 MOST = 300
 
 _thread = threading.local()
@@ -44,12 +51,31 @@ def _automation():
         auto = comtypes.client.CreateObject("{e22ad333-b25f-460c-83d0-0581107395c9}", interface=u.IUIAutomation2)
         auto.ConnectionTimeout, auto.TransactionTimeout = 700, 1200
         request = auto.CreateCacheRequest()
-        for each in (NAME, KIND, BOX, PASSWORD, OFFSCREEN, CLASS, ARIA, INVOKE, TOGGLE, SELECT, EXPAND, VALUE, READ_ONLY, MODAL):
+        for each in (NAME, KIND, BOX, PASSWORD, OFFSCREEN, CLASS, ARIA, ARIA_ROLE, RUNTIME, INVOKE, TOGGLE, SELECT,
+                     EXPAND, VALUE, READ_ONLY, MODAL):
             request.AddProperty(each)
-        kinds = [auto.CreatePropertyCondition(KIND, k) for k in CONTROLS]
-        wanted = auto.CreateAndCondition(auto.CreateOrConditionFromArray(kinds), auto.CreatePropertyCondition(OFFSCREEN, False))
-        _thread.made = auto, request, wanted, u
+        _thread.made = auto, request, _wanted(auto), u
     return _thread.made
+
+
+def _wanted(auto) -> dict:
+    """The search for controls by the class of the window, None for any other class."""
+    shown = auto.CreatePropertyCondition(OFFSCREEN, False)
+    return {cls: auto.CreateAndCondition(auto.CreateOrConditionFromArray(
+        [auto.CreatePropertyCondition(KIND, k) for k in CONTROLS if k not in LEFT_OUT.get(cls, ())]), shown)
+        for cls in (None, *LEFT_OUT)}
+
+
+def _editable(element) -> bool:
+    """Whether Word's editor takes typing: a message being written, not a mail being read. Unknown is no."""
+    try:
+        pattern = element.GetCurrentPattern(10014)       # the text pattern
+        if not pattern:
+            return False
+        text = pattern.QueryInterface(_automation()[3].IUIAutomationTextPattern)
+        return text.DocumentRange.GetAttributeValue(40015) is False      # IsReadOnly of the whole text
+    except Exception:
+        return False
 
 
 def process_name(pid: int | None) -> str:
@@ -69,6 +95,8 @@ def process_name(pid: int | None) -> str:
 class Reader:
     def __init__(self) -> None:
         self.complete = False
+        self.origin = (0, 0)      # the top left corner of the chosen screen: boxes count from there
+        self._last = (None, "focus")    # the focused field last judged by `_field`, and its kind
 
     # `active` is (process id, box, window handle) as WinBody.active_info gives it
 
@@ -82,7 +110,8 @@ class Reader:
                 root = auto.ElementFromHandleBuildCache(handle, request)
                 if (top := self._control(root, frame, "uia")) and top.role in ("dialog",):
                     found.append(top)
-                every = root.FindAllBuildCache(u.TreeScope_Descendants, wanted, request)
+                kinds = wanted.get(root.GetCachedPropertyValue(CLASS), wanted[None])
+                every = root.FindAllBuildCache(u.TreeScope_Descendants, kinds, request)
                 cut |= every.Length > MOST
                 for i in range(min(every.Length, MOST)):
                     control = self._control(every.GetElement(i), frame, "uia")
@@ -102,12 +131,14 @@ class Reader:
             role = "dialog"
         elif role == "entry" and "multiline=true" in str(get(ARIA) or ""):
             role = "text area"
-        elif role == "document web" and get(VALUE) and not get(READ_ONLY):
-            role = "text area"      # an editor calls its page a document
+        elif role == "document web" and (
+                get(VALUE) and not get(READ_ONLY) or get(CLASS) == "_WwG" and _editable(element)):
+            role = "text area"      # an editor calls its page a document; Word's, also Outlook's, has no value
+            # and counts only while it takes typing: in a mail being read, Delete deletes the mail
         box = get(BOX)
         if not box:
             return None
-        x, y, w, h = box
+        x, y, w, h = box[0] - self.origin[0], box[1] - self.origin[1], box[2], box[3]
         name = " ".join(str(get(NAME) or "").split())[:MAX_NAME]
         s = frame.scale
         return Control(0, role, name, (round(x / s), round(y / s), round(w / s), round(h / s)), source)
@@ -119,7 +150,7 @@ class Reader:
     def probe(self, frame: Frame, x: int, y: int, active=None) -> Control | None:
         try:
             auto, request, _, u = _automation()
-            at = u.tagPOINT(round(x * frame.scale), round(y * frame.scale))
+            at = u.tagPOINT(round(x * frame.scale) + self.origin[0], round(y * frame.scale) + self.origin[1])
             element = auto.ElementFromPointBuildCache(at, request)
             first = self._control(element, frame, "probe" if self._acts(element) else "probe-static")
             if first is None:
@@ -165,13 +196,53 @@ class Reader:
             auto, request, _, _ = _automation()
             element = auto.GetFocusedElementBuildCache(request)
             control = self._control(element, frame, "focus")
-            if active and process_name(active[0]) in WRITERS and control and control.role not in ("button", "dialog"):
+            program = process_name(active[0]) if active else ""
+            if program in WRITERS and control and control.role not in ("button", "dialog"):
                 return Control(0, "document text", "", (0, 0, 0, 0), "focus-document")
             if control and control.role == "entry" and self._lines(element):
                 control = Control(0, "text area", control.name, control.box, "focus")
-            return control
+            if not control or control.role not in ("entry", "text area"):
+                return control
+            key = element.GetCachedPropertyValue(RUNTIME)
+            key = (tuple(key), control.role, program) if isinstance(key, (tuple, list)) and key else None
+            source = self._last[1] if key is not None and key == self._last[0] else \
+                self._field(auto, request, element, control.role, program)
+            self._last = key, source
+            return Control(0, control.role, "" if source == "focus-document" else control.name, control.box, source)
         except Exception:
             return None
+
+    @staticmethod
+    def _field(auto, request, element, role: str, program: str) -> str:
+        """What kind of field has the keyboard, as the source of `focus`. Unknown stays `focus`.
+
+        `focus-document`: a rename box in Explorer's list or tree. `focus-search`: a search field, or a
+        browser's own single-line field such as the address bar. `focus-page`: any other field inside a page.
+        The walk counts as complete only when it reaches the desktop; a field cut off on the way stays `focus`.
+        """
+        try:
+            if "searchbox" in str(element.GetCachedPropertyValue(ARIA_ROLE) or "").lower().split():
+                return "focus-search"
+            walker, listed = auto.ControlViewWalker, False
+            for level in range(1, 40):
+                parent = walker.GetParentElementBuildCache(element, request)
+                if not parent:
+                    if element.GetCachedPropertyValue(CLASS) != DESKTOP:
+                        return "focus"      # detached or stale: its surroundings were not read
+                    break
+                element = parent
+                kind = int(element.GetCachedPropertyValue(KIND))
+                if kind == 50030:
+                    return "focus-page"
+                # Explorer's rename box hangs below the item, or below its list or tree.
+                listed |= level <= 3 and kind in (50007, 50008, 50023, 50024)
+            else:
+                return "focus"
+        except Exception:
+            return "focus"
+        if listed and role == "entry" and program == "explorer.exe":
+            return "focus-document"
+        return "focus-search" if program in BROWSERS and role == "entry" else "focus"
 
     @staticmethod
     def _lines(element) -> bool:
@@ -180,7 +251,7 @@ class Reader:
         return bool(handle and ctypes.windll.user32.GetWindowLongW(wintypes.HWND(handle), -16) & 0x0004)
 
     def caret(self, frame: Frame, active=None) -> tuple[int, int, int] | None:
-        """Where the text cursor is: left, top, height in screen pixels."""
+        """Where the text cursor is: left, top, height in pixels of the chosen screen."""
         class Info(ctypes.Structure):
             _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), *((n, wintypes.HWND) for n in (
                 "active", "focus", "capture", "menu", "move", "caret")), ("rect", wintypes.RECT)]
@@ -193,7 +264,7 @@ class Reader:
             if user.GetGUIThreadInfo(thread, ctypes.byref(info)) and info.caret and info.rect.bottom > info.rect.top:
                 at = wintypes.POINT(info.rect.left, info.rect.top)
                 user.ClientToScreen(wintypes.HWND(info.caret), ctypes.byref(at))
-                return at.x, at.y, info.rect.bottom - info.rect.top
+                return at.x - self.origin[0], at.y - self.origin[1], info.rect.bottom - info.rect.top
             auto, _, _, u = _automation()
             pattern = auto.GetFocusedElement().GetCurrentPattern(10024)
             if not pattern:
@@ -203,6 +274,6 @@ class Reader:
             if not boxes:
                 span.ExpandToEnclosingUnit(u.TextUnit_Character)
                 boxes = span.GetBoundingRectangles()
-            return (int(boxes[0]), int(boxes[1]), int(boxes[3])) if boxes else None
+            return (int(boxes[0]) - self.origin[0], int(boxes[1]) - self.origin[1], int(boxes[3])) if boxes else None
         except Exception:
             return None

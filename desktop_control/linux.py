@@ -3,19 +3,28 @@ from __future__ import annotations
 
 import fcntl
 import os
+import queue
 import signal
 import tempfile
+import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 from PySide6.QtGui import QImage
 from Xlib import X, display
 
+from .core.model import Control
 from .core.x11 import X11Body
 from .ink.surface import Hands, Sheet
 
 __all__ = ["Body", "Hands", "Sheet", "alone", "prepare", "tell_applications"]
+
+ELSEWHERE = 0.6      # seconds for the controls of all other windows together
+LAST = 0.1           # seconds a reading may take past its own limit: its last portion of calls
+SMALLEST = 80        # pixels; a smaller window has nothing to offer
+NOT_WINDOWS = frozenset({"_NET_WM_WINDOW_TYPE_DESKTOP", "_NET_WM_WINDOW_TYPE_DOCK"})
 
 
 class Body(X11Body):
@@ -25,6 +34,18 @@ class Body(X11Body):
         self.lately: tuple = ()      # where the ink lay in the last two pictures
         self.below = display.Display(os.environ["DISPLAY"])
         self.below.xfixes_query_version()
+        self.asked = None      # requests for the thread that reads the other windows, made on first use
+        self.aside = None      # that thread
+
+    def close(self) -> None:
+        super().close()
+        if self.asked is not None:
+            self.asked.put(None)
+            self.aside.join(2)
+            self.asked = None
+        if self.below is not None:
+            self.below.close()
+            self.below = None
 
     @staticmethod
     def reader():
@@ -113,23 +134,107 @@ class Body(X11Body):
         return hints.probe(frame, x, y, active=self.window_at(x * frame.scale, y * frame.scale) or self.active_info())
 
     def window_at(self, x: float, y: float):
-        for window in reversed(self.below.screen().root.query_tree().children):
+        for window, g in self._stack(self.below):
+            if g.x <= x < g.x + g.width and g.y <= y < g.y + g.height:
+                try:
+                    return self._client(self.below, window)[0], (g.x, g.y, g.width, g.height)
+                except Exception:
+                    continue
+        return None
+
+    def elsewhere(self, frame) -> list[Control]:
+        """The controls of the other visible windows, front to back, in pixels of `frame`, numbered from 1.
+
+        They are read in a thread of their own, by a reader that is not the one of the window in front, since an
+        application that hangs holds a call for its whole timeout. A control counts only where its window is the
+        one on top at its middle. What is not read within ELSEWHERE seconds is left out, and comes too late for
+        any later call: each call collects into a list of its own.
+        """
+        deadline = time.monotonic() + ELSEWHERE
+        try:
+            front = self.active_window()
+        except Exception:
+            return []
+        if self.asked is None or not self.aside.is_alive():
+            self.asked = queue.SimpleQueue()
+            self.aside = threading.Thread(target=self._read_elsewhere, args=(self.asked,), name="elsewhere",
+                                          daemon=True)
+            self.aside.start()
+        windows: list[list[Control]] = []
+        done = threading.Event()
+        self.asked.put((frame, front, deadline, windows, done))
+        done.wait(max(0.0, deadline - time.monotonic()))
+        found = [c for each in windows[:] for c in each]
+        return [Control(n, c.role, c.name, c.box, c.source) for n, c in enumerate(found, 1)]
+
+    def _read_elsewhere(self, requests: queue.SimpleQueue) -> None:
+        """Answers the requests of `elsewhere` until it is given None. Only the newest one is read."""
+        conn = reader = None
+        try:
+            conn, reader = display.Display(os.environ["DISPLAY"]), self.reader()
+            while (asked := requests.get()) is not None:
+                while not requests.empty() and asked is not None:
+                    asked = requests.get()      # a newer request: the older ones are too late
+                if asked is None:
+                    break
+                frame, front, deadline, windows, done = asked
+                try:
+                    self._read_others(conn, reader, frame, front, deadline, windows)
+                except Exception:
+                    pass
+                done.set()
+        finally:
+            for each in (reader, conn):
+                try:
+                    each is not None and each.close()
+                except Exception:
+                    pass
+
+    def _read_others(self, conn, reader, frame, front, deadline: float, windows: list) -> None:
+        stack = list(self._stack(conn))
+        barred = {conn.intern_atom(name) for name in NOT_WINDOWS}
+        for window, g in stack:
+            if time.monotonic() >= deadline:
+                break
+            if window.id == front or g.width < SMALLEST or g.height < SMALLEST:
+                continue
+            try:
+                pid, kinds = self._client(conn, window)
+                left = deadline - time.monotonic() - LAST      # what is read after the deadline is lost
+                if pid is None or pid == os.getpid() or kinds & barred or left <= 0:
+                    continue
+                reader.limits = replace(reader.limits, seconds=left)
+                kept = []
+                for c in reader.controls(frame, active=(pid, (g.x, g.y, g.width, g.height))):
+                    x, y = (c.box[0] + c.box[2] / 2) * frame.scale, (c.box[1] + c.box[3] / 2) * frame.scale
+                    if next((w for w, b in stack if b.x <= x < b.x + b.width and b.y <= y < b.y + b.height), None) is window:
+                        kept.append(c)
+                windows.append(kept)
+            except Exception:      # it closed, or its application does not answer
+                continue
+
+    def _stack(self, conn):
+        """The mapped top-level windows that are not ours, front to back, with their geometry."""
+        for window in reversed(conn.screen().root.query_tree().children):
             try:
                 if window.id in self.app.own or window.get_attributes().map_state != X.IsViewable:
                     continue
-                g = window.get_geometry()
-                if not (g.x <= x < g.x + g.width and g.y <= y < g.y + g.height):
-                    continue
-                pid, inner = None, [window]
-                while inner and pid is None:
-                    each = inner.pop(0)
-                    found = each.get_full_property(self.below.intern_atom("_NET_WM_PID"), X.AnyPropertyType)
-                    pid = int(found.value[0]) if found else None
-                    inner += each.query_tree().children
-                return pid, (g.x, g.y, g.width, g.height)
-            except Exception:
+                yield window, window.get_geometry()
+            except Exception:      # it closed in between
                 continue
-        return None
+
+    @staticmethod
+    def _client(conn, window) -> tuple[int | None, set[int]]:
+        """The process of a top-level window, and the kinds (atoms) its application gives it."""
+        inner = [window]
+        while inner:
+            each = inner.pop(0)
+            found = each.get_full_property(conn.intern_atom("_NET_WM_PID"), X.AnyPropertyType)
+            if found:
+                told = each.get_full_property(conn.intern_atom("_NET_WM_WINDOW_TYPE"), X.AnyPropertyType)
+                return int(found.value[0]), set(told.value) if told else set()
+            inner += each.query_tree().children
+        return None, set()
 
 
 def prepare() -> str:

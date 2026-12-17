@@ -28,14 +28,15 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from . import actions
 from .actions import LineParser, Refusal
 from .brain import BrainError
-from .guard import Context, Guard
+from .guard import Context, Guard, _hit
 from .model import Action, Body, Box, Brain, Control, Frame
+from .x11 import XError
 
 STATES = frozenset({"idle", "running", "paused", "review", "asking", "listening", "closed"})
 
@@ -49,6 +50,26 @@ NOTE_APPROVED = "The user approved `{kind}` and it was performed. Fresh frame."
 NOTE_APPROVED_STALE = "The user approved `{kind}`, but the screen had changed around its target; not performed. Fresh frame."
 NOTE_NO_END = "Your reply ended without look, ask, done or fail. Fresh frame."
 NOTE_BRAIN_RETRY = "Your last reply broke off; nothing after its last performed action ran. Fresh frame."
+NOTE_NO_KEY = "There is no key `{key}`; it was not pressed and nothing after it ran. Fresh frame."
+# Guard refusals that tell the model what to do instead.
+GUARD_NOTES = {
+    "no-text-field": "The keyboard is on something that is pressed, not on a text field: click the field first. Fresh frame.",
+    "enter-may-send": (
+        "Enter may send here. For a line break in a longer text write \\n inside type."
+        " To send, click the button or write review first. Fresh frame."
+    ),
+}
+# What the HUD shows when the engine itself fails.
+FAIL_SCREEN = "Could not see the screen"
+FAIL_ERROR = "Stopped by an error"
+
+# After input, the next turn's picture waits until two pictures this far apart agree, for at most `SETTLE_MOST`.
+SETTLE_STEP = 0.08
+SETTLE_MOST = 0.4
+# How far a named target may move and still count as the same (rule 3).
+TARGET_SLACK = 4
+# Where the page or the window alone answers for a click, it is asked again this much later (rule 4).
+ASK_AGAIN = 0.15
 
 # BrainError kinds (brain.py) and what the HUD shows for each. The plan-limit
 # text Claude Code reports may replace the refused line.
@@ -244,16 +265,26 @@ class _Job:
     final: bool
     generation: int
     resume: bool = False
+    words: bool = False  # a resumed job that still carries the words of the request
 
 
 @dataclass
 class _Review:
+    """A question to the person. `action`, `frame` and `controls` are what the model
+    planned on (the HUD draws from them); `judged`, `seen` and `offered` are what
+    the question is about, and an approved action is performed against those."""
+
     token: int
     action: Action
     frame: Frame
     controls: Sequence[Control]
     generation: int
     reason: str
+    judged: Action
+    seen: Frame
+    offered: Sequence[Control]
+    at: Control | None = None  # what the application reports at the target in `seen`
+    focus: Control | None = None  # what had the keyboard in `seen`
     decision: str | None = None
 
 
@@ -313,7 +344,7 @@ class Engine:
 
         self.log = EventLog(
             clock,
-            LOG_EVENTS | actions.KINDS | actions.REFUSAL_REASONS | REASONS | STATES
+            LOG_EVENTS | actions.KINDS | actions.REFUSAL_REASONS | REASONS | STATES | frozenset(GUARD_NOTES)
             | {"allow", "review", "refuse", "look", "end", "dead", "done", "fail", "ask"},
         )
         self._cv = threading.Condition(threading.RLock())
@@ -322,8 +353,12 @@ class Engine:
         self._review: _Review | None = None
         self._streaming = False
         self._glance = False
-        self._glanced: tuple[Frame, Any] | None = None
+        self._glanced: tuple[Frame, Any, list[Control]] | None = None
         self._last_physical = -math.inf
+        self._unheard = ""  # the words of a request, until the first piece of its answer arrives
+        self._held = False  # the person is speaking: no turn starts
+        self._announced = False  # the model wrote `review`, and no question has come of it yet
+        self._input_at = -math.inf  # the last input we performed, until the next turn's picture settles
         self._landed: tuple[str, Control] | None = None  # window and element of the last click
         self._closed = False
         self._state = "idle"
@@ -362,6 +397,7 @@ class Engine:
             generation = self._raise()
             self._last_physical = -math.inf  # asking is the person's go: only what follows is a takeover
             self._job = _Job(text, final, generation)
+            self._unheard, self._held, self._announced = text, False, False
             self._set_state("running")
             streaming = self._streaming
             self._cv.notify_all()
@@ -381,7 +417,7 @@ class Engine:
         """Rule 1: raise the generation, release everything held, interrupt the brain."""
         with self._cv:
             self._raise()
-            self._job = None
+            self._job, self._unheard, self._held, self._announced = None, "", False, False
             streaming = self._streaming
             if not self._closed:
                 self._set_state("idle")
@@ -398,13 +434,26 @@ class Engine:
                 current = self._job
                 generation = self._raise()
                 final = current.final if current is not None else self._final
-                self._job = _Job(NOTE_TAKEOVER, final, generation, resume=True)
+                # Words the AI has not begun to answer go with the note, or the request would be lost.
+                note = f"{self._unheard}\n\n({NOTE_TAKEOVER})" if self._unheard else NOTE_TAKEOVER
+                self._job = _Job(note, final, generation, resume=True, words=bool(self._unheard))
                 self._set_state("paused")
                 streaming = self._streaming
             self._cv.notify_all()
         if take:
             self.log.record("takeover", generation=generation)
             self._quiesce(streaming)
+
+    def hold(self, on: bool) -> None:
+        """The person is speaking to us. While running or paused this takes over as
+        physical input does, and no turn starts until it is switched off. An open
+        question is left alone."""
+        with self._cv:
+            take = on and self._state in ("running", "paused") and not self._closed
+            self._held = take
+            self._cv.notify_all()
+        if take:
+            self.physical_input()
 
     def approve(self, token: int) -> bool:
         return self._decide(token, "approved")
@@ -490,7 +539,7 @@ class Engine:
             if glance:
                 try:
                     frame = self.body.frame()
-                    self._glanced = (frame, self.body.controls(frame))
+                    self._glanced = (frame, self.body.controls(frame), self._elsewhere(frame))
                 except Exception as error:
                     self.log.record("glance", type=type(error).__name__)
                 continue
@@ -506,6 +555,10 @@ class Engine:
                 try:
                     self.body.release_all()
                 finally:
+                    with self._cv:
+                        current = self._current(job.generation)
+                    if current:
+                        self._emit("fail", text=FAIL_SCREEN if isinstance(error, XError) else FAIL_ERROR)
                     self._end(job.generation, "idle", "fail")
             finally:
                 with self._cv:
@@ -519,10 +572,34 @@ class Engine:
         same = getattr(self.body, "same_picture", None)
         return old.jpeg == new.jpeg or bool(same and same(old, new))
 
+    def _settled_frame(self, generation: int) -> Frame:
+        """The next turn's picture. Right after input, wait until two pictures
+        `SETTLE_STEP` apart agree, at most `SETTLE_MOST`: the application is still
+        drawing what the input did, and the controls read next must match it."""
+        frame = self.body.frame()
+        if self._input_at == -math.inf:
+            return frame
+        self._input_at = -math.inf
+        deadline = self._clock() + SETTLE_MOST
+        while True:
+            remaining = deadline - self._clock()
+            if remaining <= 0:
+                return frame
+            with self._cv:
+                if self._cv.wait_for(lambda: not self._current(generation), timeout=min(SETTLE_STEP, remaining)):
+                    return frame
+            later = self.body.frame()
+            if self._same(frame, later):
+                return later
+            frame = later
+
     def _wait_rest(self, generation: int) -> bool:
         """Rule 2: no turn starts and no approved action runs within `rest` of physical input."""
         with self._cv:
             while self._current(generation):
+                if self._held:
+                    self._cv.wait()
+                    continue
                 remaining = self._last_physical + self.rest - self._clock()
                 if remaining <= 0:
                     return True
@@ -550,20 +627,25 @@ class Engine:
                 self._end(generation, "idle", "fail")
                 return
             turns += 1
-            frame = self.body.frame()
+            frame = self._settled_frame(generation)
             glanced, self._glanced = self._glanced, None
+            first = turns == 1 and (not job.resume or job.words)
             if glanced and self._same(glanced[0], frame):
-                hints = glanced[1]      # not a pixel has changed since
+                hints, others = glanced[1], glanced[2]      # not a pixel has changed since
             else:
                 hints = self.body.controls(frame)
+                others = self._elsewhere(frame) if first else []
             controls = list(hints)
+            if first and others:
+                # Other windows, for the AI only: the guard reads the window in front afresh.
+                start = max((c.number for c in controls), default=0) + 1
+                controls += [replace(c, number=n) for n, c in enumerate(others, start)]
             if not self._current(generation):
                 return
             self.log.record("turn", generation=generation, number=turns)
             # What the guard may rely on for this turn. A plain sequence from the
             # body says nothing about its coverage, so it counts as incomplete.
             state: dict[str, Any] = {
-                "announced": False,
                 "input_at": -math.inf,
                 "performed": 0,
                 "complete": bool(getattr(hints, "complete", False)),
@@ -641,6 +723,9 @@ class Engine:
                     break
                 if first:
                     first = False
+                    with self._cv:
+                        if self._current(generation):
+                            self._unheard = ""  # the AI has the words now
                     self.log.record("first-chunk", generation=generation, after=round(self._clock() - sent, 4))
                 for item in parser.feed(chunk):
                     result = self._handle(item, job, generation, frame, controls, state)
@@ -693,7 +778,9 @@ class Engine:
         action = item
         kind = action.kind
         if kind == "review":
-            state["announced"] = True
+            with self._cv:
+                if self._current(generation):
+                    self._announced = True
             self.log.record("announce", generation=generation)
             self._emit("announce", text=action.args[0])
             return None
@@ -716,6 +803,11 @@ class Engine:
             return _Turn("end")
 
         judged, seen, offered = action, frame, controls
+        if kind == "key":
+            can_press = getattr(self.body, "can_press", None)
+            if can_press is not None and not can_press(str(action.args[0])):
+                self.log.record("line-refused", reason="bad-arguments", kind=kind, generation=generation)
+                return _Turn("look", NOTE_NO_KEY.format(key=action.args[0]), refused=True)
         if kind in actions.INPUT:
             # Judge every input on what the screen offers now: the model took time to
             # answer, an earlier action may have changed the screen, and browsers report
@@ -732,6 +824,10 @@ class Engine:
                 if actions.control_by_number(controls, int(action.args[1])) is None:
                     return _Turn("look", NOTE_GUARD.format(kind=kind, reason="unknown-control"), refused=True)
             seen = self.body.frame()
+            if seen.window != frame.window:
+                # Not the window the model planned on: nothing to judge, nothing to ask about.
+                self.log.record("dropped-stale", kind=kind, generation=generation)
+                return _Turn("look", NOTE_STALE.format(kind=kind))
             hints = self.body.controls(seen)
             if not self._current(generation):
                 return _Turn("dead")
@@ -739,31 +835,57 @@ class Engine:
             state["complete"] = bool(getattr(hints, "complete", False))
             state["active"] = getattr(hints, "active", None)
             judged = actions.resolve(action, controls, frame_id=seen.id)
-        context = Context(
-            seen,
-            offered,
-            announced=state["announced"],
-            final=job.final,
-            complete=state["complete"],
-            active=state["active"],
-            probe=lambda x, y: self._ask_body("probe", seen, x, y),
-            focus=lambda: self._ask_body("focus", seen) or self._landed_in(seen),
-        )
+        context = self._context(job, seen, offered, state)
         verdict = self.guard.check(judged, context)
-        if kind in actions.INPUT:
-            state["announced"] = False
+        if verdict.kind == "review" and self.guard.unanswered(judged, context):
+            # Only the page or the window answered: a page may not yet report a button it already shows.
+            # The page twice is an empty spot only where the first reading found nothing either.
+            first, empty = verdict, self.guard.empty(judged, verdict, context)
+            with self._cv:
+                self._cv.wait_for(lambda: not self._current(generation), timeout=ASK_AGAIN)
+            if not self._current(generation):
+                return _Turn("dead")
+            seen = self.body.frame()
+            if seen.window != frame.window:
+                self.log.record("dropped-stale", kind=kind, generation=generation)
+                return _Turn("look", NOTE_STALE.format(kind=kind))
+            hints = self.body.controls(seen)
+            if not self._current(generation):
+                return _Turn("dead")
+            offered = list(hints)
+            state["complete"] = bool(getattr(hints, "complete", False))
+            state["active"] = getattr(hints, "active", None)
+            judged = actions.resolve(action, controls, frame_id=seen.id)
+            context = replace(self._context(job, seen, offered, state), again=empty)
+            verdict = self.guard.check(judged, context)
+            if verdict.kind == "review" and verdict.reason == "unidentified-target":
+                verdict = first     # the second reading knows less: the question says what the first one found
         self.log.record("verdict", kind=kind, verdict=verdict.kind, reason=verdict.reason, generation=generation)
         if verdict.kind == "refuse":
             if verdict.reason == "partial-speech":
                 self._end(generation, "listening", "refuse")
                 return _Turn("end")
-            return _Turn("look", NOTE_GUARD.format(kind=kind, reason=verdict.reason), refused=True)
+            note = GUARD_NOTES.get(verdict.reason) or NOTE_GUARD.format(kind=kind, reason=verdict.reason)
+            return _Turn("look", note, refused=True)
         if kind in actions.OVERLAY:
             self.log.record("overlay", kind=kind, generation=generation)
             self._emit("overlay", kind=kind, args=actions.resolve(action, controls).args, frame=frame.id)
             return None
         if verdict.kind == "review":
-            review = _Review(next(self._tokens), action, frame, controls, generation, verdict.reason)
+            pts = actions.points(judged, offered)
+            if not self._matcher(frame, seen, judged, controls) and not (
+                len(pts) == 1
+                and self._same_target((frame.window, _hit(controls, *pts[0])), (seen.window, _hit(offered, *pts[0])))
+            ):
+                # The model planned on something that is no longer there: look again, do not ask.
+                self.log.record("dropped-stale", kind=kind, generation=generation)
+                return _Turn("look", NOTE_STALE.format(kind=kind))
+            review = _Review(
+                next(self._tokens), action, frame, controls, generation, verdict.reason, judged, seen, offered,
+                at=self._ask_body("probe", seen, *pts[0]) if len(pts) == 1 else None,
+                focus=self._focus(seen) if kind in ("key", "type") else None,
+            )
+            self._announced = False  # the announcement led to this question
             return _Turn("review", review=review)
         landing = None
         if kind in ("click", "double"):
@@ -774,15 +896,52 @@ class Engine:
                 self._landed = (seen.window, landing) if landing is not None else None
             elif kind != "type" and not (kind == "key" and str(action.args[0]).lower() in FOCUS_KEEPS):
                 self._landed = None
-            state["input_at"] = self._clock()
+            state["input_at"] = self._input_at = self._clock()
             state["performed"] += 1
         if outcome == "dead":
             return _Turn("dead")
         if outcome == "stale":
             return _Turn("look", NOTE_STALE.format(kind=kind))
         if outcome == "incomplete":
-            return _Turn("look", NOTE_INCOMPLETE.format(kind=kind))
+            return _Turn("end") if self._barred(generation) else _Turn("look", NOTE_INCOMPLETE.format(kind=kind))
         return None
+
+    def _context(self, job: _Job, seen: Frame, offered: list[Control], state: dict[str, Any]) -> Context:
+        """What the guard judges on, the application asked once per point."""
+        asked: dict[tuple[int, int], Control | None] = {}
+
+        def probe(x: int, y: int) -> Control | None:
+            if (x, y) not in asked:
+                asked[x, y] = self._ask_body("probe", seen, x, y)
+            return asked[x, y]
+
+        return Context(
+            seen,
+            offered,
+            announced=self._announced,
+            final=job.final,
+            complete=state["complete"],
+            active=state["active"],
+            probe=probe,
+            focus=lambda: self._focus(seen),
+        )
+
+    def _barred(self, generation: int) -> bool:
+        """After an input that did not complete: the body says why nothing can reach the window."""
+        reason = getattr(self.body, "barred", "")
+        if not reason or not isinstance(reason, str):
+            return False
+        self._emit("fail", text=reason)
+        self._end(generation, "idle", "fail")
+        return True
+
+    def _elsewhere(self, frame: Frame) -> list[Control]:
+        """The controls of the other visible windows, for the AI. None when the body cannot say."""
+        read = getattr(self.body, "elsewhere", None)
+        try:
+            return [c for c in read(frame) if isinstance(c, Control)] if read is not None else []
+        except Exception:
+            return []
 
     def _ask_body(self, name: str, *args: Any) -> Control | None:
         """An optional question to the body; no answer leaves the target unidentified."""
@@ -792,18 +951,49 @@ class Engine:
         except Exception:
             return None
 
+    def _focus(self, frame: Frame) -> Control | None:
+        """What has the keyboard, for the guard. Where the application is unsure, where the last click landed."""
+        found = self._ask_body("focus", frame)
+        if found is None or found.source == "focus-unsure":
+            return self._landed_in(frame)
+        return found
+
+    @staticmethod
+    def _same_target(old: tuple[str, Control | None], new: tuple[str, Control | None]) -> bool:
+        """The same window, and at the point the same role and non-empty name, moved by a few pixels at most."""
+        (old_window, a), (new_window, b) = old, new
+        if old_window != new_window or a is None or b is None or not a.name.strip():
+            return False
+        moved = max(abs(p - q) for p, q in zip(a.box, b.box))
+        return (a.role, a.name) == (b.role, b.name) and moved <= TARGET_SLACK
+
     def _landed_in(self, frame: Frame) -> Control | None:
         """Where the last click landed, while nothing since could have moved the focus."""
         return self._landed[1] if self._landed is not None and self._landed[0] == frame.window else None
 
-    def _perform(self, generation: int, action: Action, frame: Frame, controls: Sequence[Control]) -> str:
-        """Last-moment validation, then one action. Returns performed, incomplete, stale or dead."""
+    def _perform(
+        self, generation: int, action: Action, frame: Frame, controls: Sequence[Control], review: _Review | None = None
+    ) -> str:
+        """Last-moment validation, then one action. Returns performed, incomplete, stale or dead.
+
+        An approved action is checked against what the question was about: where the
+        pixels around it changed (the pointer over a button), the target the
+        application reports there must be the same; a key or text must go to the same
+        field."""
         fresh = self.body.frame()
         if not self._current(generation):
             return "dead"
-        if not self._matcher(frame, fresh, action, controls):
+        if not self._matcher(frame, fresh, action, controls) and not self._still_there(review, fresh):
             self.log.record("dropped-stale", kind=action.kind, generation=generation)
             return "stale"
+        if review is not None and action.kind in ("key", "type"):
+            # The keyboard must be where it was when asked; unknown then and known now is somewhere else.
+            now, then = self._focus(fresh), review.focus
+            if (now is None) != (then is None) or (
+                now is not None and then is not None and (now.role, now.name) != (then.role, then.name)
+            ):
+                self.log.record("dropped-stale", kind=action.kind, generation=generation)
+                return "stale"
         ready = actions.resolve(action, controls, frame_id=fresh.id)
         ready = Action(ready.kind, ready.args, ready.frame_id, generation)
         alive = lambda: self._generation == generation and not self._closed  # noqa: E731
@@ -821,6 +1011,14 @@ class Engine:
             return "dead"
         self.log.record("performed" if ok else "incomplete", kind=action.kind, took=took, generation=generation)
         return "performed" if ok else "incomplete"
+
+    def _still_there(self, review: _Review | None, fresh: Frame) -> bool:
+        if review is None or review.at is None:
+            return False
+        pts = actions.points(review.judged, review.offered)
+        if len(pts) != 1:
+            return False  # a drag is judged by its pixels alone
+        return self._same_target((review.seen.window, review.at), (fresh.window, self._ask_body("probe", fresh, *pts[0])))
 
     def _await_review(self, job: _Job, review: _Review) -> str | None:
         """Pause for the user. Returns the next turn's note, or None when the request ends."""
@@ -859,18 +1057,20 @@ class Engine:
             return None
         self.log.record("approved", kind=review.action.kind, generation=generation)
         # The approving click may itself be physical input: wait for rest, then
-        # validate the target against the frame the action was planned on.
+        # validate the target against the frame the question was about.
         if not self._wait_rest(generation):
             return None
         with self._cv:
             if not self._current(generation):
                 return None
             self._set_state("running")
-        outcome = self._perform(generation, review.action, review.frame, review.controls)
+        outcome = self._perform(generation, review.judged, review.seen, review.offered, review)
+        if outcome in ("performed", "incomplete"):
+            self._input_at = self._clock()
         if outcome == "dead":
             return None
         if outcome == "stale":
             return NOTE_APPROVED_STALE.format(kind=review.action.kind)
         if outcome == "incomplete":
-            return NOTE_INCOMPLETE.format(kind=review.action.kind)
+            return None if self._barred(generation) else NOTE_INCOMPLETE.format(kind=review.action.kind)
         return NOTE_APPROVED.format(kind=review.action.kind)

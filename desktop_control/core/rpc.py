@@ -131,7 +131,11 @@ class RpcBrain:
             if self.child is None or not self.child.alive:
                 if not installed(self.program):
                     raise BrainError("start", f"{self.program} is not installed")
-                self.child = self._open()
+                child = self._open()
+                if self._closed:      # closed while it started: nothing may be left running
+                    child.close()
+                    raise BrainError("start", "closed")
+                self.child = child
                 self.session = self.spare = ""
             if not self.session:
                 self.session, self.spare = self.spare or self._new_session(), ""
@@ -231,13 +235,16 @@ class CodexBrain(RpcBrain):
     def _open(self) -> Child:
         child = Child(self.place.command(["app-server", *(x for f in self.without for x in ("--disable", f)),
                                           "-c", "mcp_servers={}", "-c", "project_doc_max_bytes=0"], drop=KEYS), self.cwd, False)
-        child.call("initialize", {"clientInfo": {"name": "desktop-control", "version": "1"},
-                                  "capabilities": {"experimentalApi": True}})
-        child.tell("initialized")
-        account = child.call("account/read", {}).get("account") or {}
-        if account.get("type") != "chatgpt":
-            child.close()
-            raise BrainError("start", "Codex is not signed in with a ChatGPT plan")
+        try:
+            child.call("initialize", {"clientInfo": {"name": "desktop-control", "version": "1"},
+                                      "capabilities": {"experimentalApi": True}})
+            child.tell("initialized")
+            account = child.call("account/read", {}).get("account") or {}
+            if account.get("type") != "chatgpt":
+                raise BrainError("start", "Codex is not signed in with a ChatGPT plan")
+        except BrainError:
+            child.close()      # a start that failed leaves nothing running
+            raise
         return child
 
     def _begin(self) -> None:
@@ -351,16 +358,24 @@ class GrokBrain(RpcBrain):
         profile = ("---\nname: ink\ndescription: Answers a picture in action lines\ntools: ask_user_question\n"
                    "disallowedTools: ask_user_question, search_tool, use_tool\nmcpInheritance: none\n---\n"
                    f"{self.system_prompt}\n{RULER}\n")
-        # The flag for the thinking level is not heard in this mode; the configuration is.
-        quiet = {"GROK_BACKEND_SEARCH": "0", "GROK_CONFIG": json.dumps(
-            {"features": {"backend_tools": False}, "models": {"default_reasoning_effort": self.effort}})}
+        # The flags for the model and the thinking level are not heard in this mode; the configuration is.
+        # Without it a session ran on the person's own default model. It reads its list of models from
+        # what it keeps: inside the sandbox its fetch of a list older than five minutes never gets
+        # through, and it waited 5 s for it at start and 5 s more for the first session.
+        quiet = {"GROK_BACKEND_SEARCH": "0", "GROK_CONFIG": json.dumps({
+            "features": {"backend_tools": False, "remote_fetch": False},
+            "models": {"default": self.model, "default_reasoning_effort": self.effort}})}
         argv = self.place.command(
             ["--deny", "*", "--permission-mode", "dontAsk", "--no-subagents", "--disable-web-search", "--sandbox", "strict",
              "agent", "--no-leader", "--model", self.model, "--reasoning-effort", self.effort,
              "--agent-profile", f"{self.place.folder}/ink.md", "stdio"], {"ink.md": profile}, quiet, KEYS)
         child = Child(argv, self.cwd, True, quiet)
-        child.call("initialize", {"protocolVersion": 1, "clientCapabilities": {
-            "fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}})
+        try:
+            child.call("initialize", {"protocolVersion": 1, "clientCapabilities": {
+                "fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}})
+        except BrainError:
+            child.close()      # a start that failed leaves nothing running
+            raise
         return child
 
     def _begin(self) -> None:

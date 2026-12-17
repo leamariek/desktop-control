@@ -17,6 +17,6 @@ uv pip install PySide6-Essentials numpy python-xlib aiortc
 python -m unittest discover -s tests
 ```
 
-Tests that need a program you do not have are skipped and say so. For anything visible, add a short recording to the pull request.
+Please add no test by default. There are few on purpose: they cover Stop, anything sent or typed against the person's will, and the look. Show that a change works by using it. Tests that need a program you do not have are skipped and say so. For anything visible, add a short recording to the pull request.
 
 The look is fixed by the pictures in `tests/design/`. `python tools/design.py check` compares the ink with them and needs no display. If your change is meant to alter the look, say so in the pull request and show before and after.

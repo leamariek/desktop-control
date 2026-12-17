@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass, field
 
 import numpy as np
-from PySide6.QtCore import QObject, QPointF, Qt, Signal
+from PySide6.QtCore import QObject, QPointF, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
 from . import minds
@@ -47,10 +47,22 @@ You are seen as a drop of ink that points, writes and draws. The user watches yo
 - review takes the effect in two to five words, such as: Send to Mara. Write it and then, on the
   next line, the action itself. The user answers it on screen: never use ask for a confirmation.
 - Put nothing in say that the user can already see.
+- When a detail is missing, take the likely value from what is on the screen and name it in done.
+  Ask only when a wrong guess could not be undone.
+- In a spreadsheet, end every entry with \\n or key tab before you click elsewhere: a click into an
+  open formula becomes part of it.
 - Every word you show is plain: the fact and its number, the way a colleague would jot it
   down. No I, no enthusiasm, no filler.
+- The words may have been spoken and misheard. Read them as the order they most likely were:
+  "answered Mara" is answer Mara.
+- Asked why a number changed, do not stop at the line that moved. Open what it is made of,
+  another sheet or page if there is one, until you can name the one cause. Mark it there and
+  name it in the note.
 """
 POINTER = ("click", "double", "right", "move", "scroll", "drag")
+MICROPHONE = ("no microphone", "the microphone went away")      # what the ear says of the microphone itself
+AGAIN = (10, 30, 90)       # seconds until an AI that did not answer is asked again
+DEAF = 60.0                # after listening failed, typing until it is tried again
 
 
 @dataclass
@@ -90,6 +102,9 @@ class InkBody(system.Body):
                 return False
             if not self._reach(points[0], alive):
                 return False
+            with self._lock:
+                if self._frames.get(action.frame_id) != meta:      # another screen was chosen meanwhile
+                    return False
             try:
                 return self._act(action, points, alive)
             except (_Stopped, XError):
@@ -165,7 +180,7 @@ class App(QObject):
     writing = Signal(bool)
     told = Signal(str, dict)
     touched = Signal()
-    found = Signal(str, bool)      # an AI, and whether it is signed in here
+    found = Signal(str, object)    # an AI, and whether it is signed in here: None when it did not answer
     caret = Signal(float, float)
 
     def __init__(self, qt: QApplication, dark: bool) -> None:
@@ -188,6 +203,8 @@ class App(QObject):
         self.minds = minds.Minds(MANNERS)
         self.ear = None
         self.hearing = False
+        self.deaf_until = 0.0        # listening failed: the keyboard until then
+        self.unanswered: dict[str, int] = {}
         self.untouched = False       # nothing has been shown or done for this request yet
         self.engine = Engine(self.minds, self.body, on_event=lambda kind, data: self.told.emit(kind, data))
         first = {"brain": sys.argv[1]} if sys.argv[1:] and sys.argv[1] in minds.NAMES else {}
@@ -222,10 +239,17 @@ class App(QObject):
         self.look_for()
         self.engine.start()
         self.body.on_physical_input(self.touched.emit)
+        for screen in qt.screens():
+            self.watch_screen(screen)
+        qt.screenAdded.connect(self.watch_screen)
+        qt.screenAdded.connect(self.on_screens)
+        qt.screenRemoved.connect(self.on_screens)
 
     # ---- the person --------------------------------------------------------------------
 
     def adopt(self, settings: dict) -> None:
+        if settings["listen"] != getattr(self, "kept", settings)["listen"]:
+            self.deaf_until = 0.0
         self.kept = settings
         self.ink.use(settings["brain"])
         self.ink.pace = 1.5 - settings["speed"]
@@ -237,12 +261,20 @@ class App(QObject):
             self.minds.ready(name)
         self.open_ear()
 
-    def look_for(self) -> None:
-        for name in minds.NAMES:
+    def look_for(self, names: tuple[str, ...] = minds.NAMES) -> None:
+        for name in names:
             threading.Thread(target=lambda n=name: self.found.emit(n, minds.signed_in(n)), daemon=True).start()
 
-    def on_found(self, name: str, here: bool) -> None:
-        """Whoever is signed in on this computer is connected, without a visit to Settings."""
+    def on_found(self, name: str, here: bool | None) -> None:
+        """Whoever is signed in on this computer is connected, without a visit to Settings.
+        No answer changes nothing: WSL may still be waking up, so it is asked again."""
+        if here is None:
+            tried = self.unanswered.get(name, 0)
+            if tried < len(AGAIN):
+                self.unanswered[name] = tried + 1
+                QTimer.singleShot(AGAIN[tried] * 1000, lambda: self.look_for((name,)))
+            return
+        self.unanswered.pop(name, None)
         names = [n for n in minds.NAMES if (here if n == name else n in self.kept["connected"])]
         if names != self.kept["connected"]:
             self.adopt(self.kept | {"connected": names})
@@ -262,7 +294,7 @@ class App(QObject):
             self.ear.level.connect(lambda v: self.ink.loudness.to(v if self.hearing else 0.0))
             self.ear.finished.connect(lambda _: self.hearing and self.submit())
             self.ear.late.connect(self.on_late)
-            self.ear.failed.connect(lambda _: self.hush())
+            self.ear.failed.connect(self.on_deaf)
 
     def on_words(self, words: str) -> None:
         if self.hearing:
@@ -273,7 +305,8 @@ class App(QObject):
         """The sentence had one more word. Ask again with all of it, as long as nothing was done yet."""
         if self.state == "running" and self.untouched and not self.ink.open:
             first, _, rest = words.partition(" ")
-            self.engine.request(rest if first.rstrip(",.:") in minds.NAMES else words)
+            named = first.rstrip(",.:").lower() in (n.lower() for n in minds.NAMES)
+            self.engine.request(rest if named else words)
 
     def hush(self) -> None:
         """The microphone closes, and the keyboard takes over."""
@@ -283,12 +316,54 @@ class App(QObject):
             self.ink.loudness.to(0)
             self.ink.caret_on = True
 
+    def on_deaf(self, reason: str) -> None:
+        """Listening failed. Words already there stay; with none, the edge closes and says why."""
+        self.deaf_until = time.monotonic() + DEAF
+        if not self.hearing:
+            return
+        self.hush()
+        if self.ink.open and not self.ink.text.strip():
+            self.dismiss()
+            self.ink.say("No microphone found, please type" if reason in MICROPHONE else "Codex cannot listen, please type")
+
+    def chosen(self):
+        """The screen of the window in front on Windows, matched by its top left corner, which Qt leaves unscaled.
+        Elsewhere the main screen."""
+        corner = self.body.front_corner() if hasattr(self.body, "front_corner") else None
+        return next((s for s in self.qt.screens() if (s.geometry().x(), s.geometry().y()) == corner),
+                    self.qt.primaryScreen())
+
+    def settle(self, screen) -> None:
+        """Scaling, size and place of everything on the screen the work is on. It stays there for the whole request."""
+        box = screen.geometry()
+        if hasattr(self.body, "use"):
+            self.body.use((box.x(), box.y()))
+        self.ratio = self.body.ratio = self.hands.scale = self.sheet.scale = screen.devicePixelRatio()
+        self.hands.origin = getattr(self.body, "origin", (0, 0))
+        self.ink.width, self.height = box.width(), box.height()
+        if hasattr(self.ink, "middle"):
+            self.ink.middle = box.width() / 2
+        if hasattr(self.sheet, "place"):
+            self.sheet.place(box)
+
+    def watch_screen(self, screen) -> None:
+        screen.geometryChanged.connect(self.on_screens)
+        screen.logicalDotsPerInchChanged.connect(self.on_screens)
+
+    def on_screens(self, *_) -> None:
+        """Docking, undocking or a new scaling: settled again while nothing is under way."""
+        if not self.ink.alive and not self.ink.open and self.state == "idle":
+            self.settle(self.chosen())
+
     def summon(self) -> None:
         if self.ink.open:
             return self.dismiss()
+        if not self.ink.alive:
+            self.settle(self.chosen())
         self.ink.listen()
+        self.engine.hold(True)
         self.engine.glance()
-        self.hearing = self.ear is not None and self.kept["listen"]
+        self.hearing = self.ear is not None and self.kept["listen"] and time.monotonic() >= self.deaf_until
         self.ink.caret_on = not self.hearing
         if self.hearing:
             self.ear.listen()
@@ -299,6 +374,7 @@ class App(QObject):
         self.hush()
         self.ink.close()
         self.sheet.take_keys(False)
+        self.engine.hold(False)
 
     def typed(self, key: int, text: str) -> None:
         ink = self.ink
@@ -338,6 +414,7 @@ class App(QObject):
             self.open_settings(2)
             return ink.say(f"Connect {who} first")
         self.minds.use(ink.who)
+        self.drop_question()      # the new request replaces what was asked
         self.voice.play("fall")
         ink.drop_note()
         self.leaving = None
@@ -382,15 +459,20 @@ class App(QObject):
         self.ink.settle_question()
         (self.engine.approve if yes else self.engine.decline)(token)
 
-    def stop(self) -> None:
-        self.engine.stop()
-        self.drop_reach()
+    def drop_question(self) -> None:
+        """The open question goes, and with it the keys it claimed and the words that announced it."""
         if self.token is not None:
             self.token = None
             self.hands.claim(False)
+        self.announced = ""
+        self.ink.settle_question()
+
+    def stop(self) -> None:
+        self.engine.stop()
+        self.drop_reach()
+        self.drop_question()
         if self.ink.open:
             self.dismiss()
-        self.ink.settle_question()
         self.voice.play("stop")
         self.leave("")
 
@@ -642,13 +724,16 @@ def main() -> int:
         return 1
     lock = system.alone()
     if lock is None:
-        print("Desktop Control is already running: press Ctrl+Space.", file=sys.stderr)
+        if not (hasattr(system, "knock") and system.knock()):      # without a console, only the edge can answer
+            print("Desktop Control is already running: press Ctrl+Space.", file=sys.stderr)
         return 0
     system.tell_applications()
     qt = QApplication(sys.argv[:1])
     qt.setQuitOnLastWindowClosed(False)
     dark = qt.styleHints().colorScheme() == Qt.ColorScheme.Dark or os.environ.get("INK_DARK") == "1"
     app = App(qt, dark)
+    if hasattr(system, "listen"):      # --quit closes as usual, a second start opens the edge
+        app.doors = system.listen(qt.quit, lambda: app.ink.open or app.summon())
     signal.signal(signal.SIGTERM, lambda *_: qt.quit())
     signal.signal(signal.SIGINT, lambda *_: qt.quit())
     print("ready", flush=True)

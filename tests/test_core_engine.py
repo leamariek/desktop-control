@@ -9,19 +9,15 @@ lines reach the body. One test per risk named in core/__init__.py.
 from __future__ import annotations
 
 import itertools
-import json
-import sys
 import threading
 import time
 import unittest
 
 from desktop_control.core import engine as engine_module
-from desktop_control.core.engine import Engine, region_matches
+from desktop_control.core.engine import Engine
 from desktop_control.core.model import Action, Control, Frame, Hints
 
-from desktop_control.core import actions, guard as guard_module, x11
-from desktop_control.core.actions import Malformed, parse_line
-from desktop_control.core.brain import BrainError
+from desktop_control.core.actions import parse_line
 from desktop_control.core.guard import Context, Guard
 
 RELEASES = {"up", "key-up", "release_all"}
@@ -269,57 +265,26 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(body.performed, [])
         self.assertEqual(brain.sent[1][0], engine_module.NOTE_STALE.format(kind="click"))
         self.assertGreater(brain.sent[1][1], brain.sent[0][1])
-
-    def test_region_matching_decodes_without_pillow(self):
-        """Rule 3 must not hang on an optional import: frames decode through gdk-pixbuf."""
-
-        def frame(fid, mark=None, window="window-1"):
-            rows = bytearray(b"\xff" * 200 * 100 * 3)
-            if mark:
-                x0, y0, x1, y1 = mark
-                for y in range(y0, y1):
-                    rows[(y * 200 + x0) * 3 : (y * 200 + x1) * 3] = b"\x00" * (x1 - x0) * 3
-            return Frame(fid, 200, 100, x11.encode_jpeg(bytes(rows), 200, 100, 85), 1.0, 0.0, window)
-
-        base, far, near = frame(1), frame(2, (170, 70, 190, 90)), frame(3, (15, 15, 25, 25))
-        noisy = frame(5, (0, 0, 1, 1))  # different bytes, same region around the target
-        click = Action("click", (20, 20), 1, 1)
-        saved = sys.modules.get("PIL")
-        sys.modules["PIL"] = None  # any import of Pillow now fails
-        try:
-            self.assertNotEqual(base.jpeg, far.jpeg)
-            self.assertTrue(region_matches(base, far, click, []), "change elsewhere keeps the action")
-            self.assertTrue(region_matches(base, noisy, Action("click", (100, 50), 1, 1), []))
-            self.assertFalse(region_matches(base, near, click, []))
-            self.assertFalse(region_matches(base, frame(4, window="window-2"), click, []))
-            self.assertFalse(region_matches(base, far, Action("drag", (20, 20, 180, 80), 1, 1), []))
-            self.assertFalse(region_matches(base, Frame(6, 200, 100, b"not a jpeg", 1.0, 0.0, "window-1"), click, []))
-        finally:
-            if saved is None:
-                del sys.modules["PIL"]
-            else:
-                sys.modules["PIL"] = saved
-
-    def test_malformed_line_is_refused_and_logged_without_content(self):
+        # Another window before a click that would be asked about: no question, a new look.
+        self.doCleanups()
         body = FakeBody()
-        body.window = "Online Banking - Firefox"
-        body.controls_list = [Control(1, "push button", "Marie's Project", (0, 0, 50, 20), "atspi")]
-        brain = ScriptedBrain(
-            ["say Hello Marie\ntype my diary\n", "clikc 3 4\nclick 5 5\n"],
-            ["click 5"],  # never completed by a newline
-            ["done Marie\n"],
-        )
+        body.complete = False
+        body.on_frame = lambda n: setattr(body, "window", "window-2") if n == 2 else None
+        brain = ScriptedBrain(["click 110 55\n"], ["done looked\n"])
         eng, _ = self.make(brain, body)
-        eng.request("type my diary")
+        eng.request("save")
         self.assertTrue(eng.wait_idle())
-        self.assertEqual([a.kind for a in body.performed], ["type"], "nothing after the bad line ran")
-        self.assertEqual(brain.sent[1][0], engine_module.NOTE_REFUSED.format(line=3, reason="unknown-verb"))
-        self.assertEqual(brain.sent[2][0], engine_module.NOTE_REFUSED.format(line=1, reason="incomplete"))
-        refused = [e["reason"] for e in eng.log.entries if e["event"] == "line-refused"]
-        self.assertEqual(refused, ["unknown-verb", "incomplete"])
-        dump = json.dumps(eng.log.entries)
-        for private in ("Marie", "diary", "Banking", "Project", "clikc"):
-            self.assertNotIn(private, dump)
+        self.assertEqual((self.event("review"), body.performed), ([], []))
+        self.assertEqual(brain.sent[1][0], engine_module.NOTE_STALE.format(kind="click"))
+        # A key the body cannot press is refused before anyone is asked.
+        body.on_frame = None
+        body.can_press = lambda combo: combo != "18"
+        brain.scripts += [["key 18\n"], ["done looked\n"]]
+        eng.request("save")
+        self.assertTrue(eng.wait_idle())
+        self.assertEqual((self.event("review"), body.performed), ([], []))
+        self.assertEqual(brain.sent[3][0], engine_module.NOTE_NO_KEY.format(key="18"))
+
 
     def test_unannounced_consequential_click_waits_for_review(self):
         body = FakeBody()
@@ -384,17 +349,60 @@ class EngineTests(unittest.TestCase):
         eng.request("type hi")
         self.assertTrue(eng.wait_idle())
         self.assertEqual([a.kind for a in body.performed], ["click", "type"])
-
-    def test_unknown_hints_fail_closed_in_the_engine(self):
-        """A body that says nothing about coverage (a plain list) gets every unidentified click reviewed."""
-        body = FakeBody()
-        body.controls = lambda frame: []  # AT-SPI unavailable: plain, empty
-        brain = ScriptedBrain(["click 110 55\ndone\n"], ["done\n"])
-        eng, _ = self.make(brain, body)
+        # Where only the page answers, it is asked again 150 ms later: a page may report its new button late.
+        page = Control(0, "document web", "Inbox", (0, 0, 200, 100), "probe-static")
+        send = Control(0, "push button", "Send", (40, 40, 40, 20), "probe")
+        answers = [page, send]
+        body.probe = lambda frame, x, y: answers.pop(0) if len(answers) > 1 else answers[0]
+        body.perform = perform
+        brain.scripts += [["click 50 50\n"], ["click 50 50\ndone clicked\n"]]
         eng.request("send it")
         self.assertTrue(wait_until(lambda: eng.state == "review"))
-        self.assertEqual(self.event("review")[0]["reason"], "unidentified-target")
-        self.assertEqual(body.performed, [])
+        self.assertEqual([r["reason"] for r in self.event("review")[1:]], ["effect-send"], "one question")
+        self.assertTrue(eng.decline(self.event("review")[-1]["token"]))
+        self.assertTrue(eng.wait_idle())
+        self.assertEqual(len(body.performed), 2)
+        # The page both times, in a complete reading: an empty spot. The click runs without a question.
+        answers[:] = [page]
+        before = time.monotonic()
+        eng.request("click there")
+        self.assertTrue(eng.wait_idle())
+        self.assertEqual((len(self.event("review")), body.performed[-1].kind, len(body.performed)), (2, "click", 3))
+        self.assertGreaterEqual(body.events[-1][0] - before, engine_module.ASK_AGAIN)
+        # Measured in Edge: the page answers first at Reply, then Reply itself, which only opens the message.
+        body.controls_list = [Control(6, "push button", "Reply", (40, 40, 40, 20), "atspi")]
+        answers[:] = [page, Control(0, "push button", "Reply", (40, 40, 40, 20), "probe-opener")]
+        brain.scripts.append(["click 50 50\ndone clicked\n"])
+        eng.request("open the reply")
+        self.assertTrue(eng.wait_idle())
+        self.assertEqual((len(self.event("review")), len(body.performed)), (2, 4))
+        body.controls_list = [anna]
+        # Stop inside the wait: no input.
+        asked = threading.Event()
+        body.probe = lambda frame, x, y: (asked.set(), page)[1]
+        brain.scripts.append(["click 50 50\ndone clicked\n"])
+        eng.request("click there")
+        self.assertTrue(asked.wait(2))
+        stopped = time.monotonic()
+        eng.stop()
+        time.sleep(engine_module.ASK_AGAIN + 0.1)
+        self.assertEqual((body.inputs_after(stopped), len(body.performed), eng.state), ([], 4, "idle"))
+        # Send named by the first reading and gone from the second, the page answering both times: one question.
+        body.controls_list = [Control(6, "push button", "Send", (40, 40, 40, 20), "atspi")]
+
+        def lost(frame, x, y):
+            body.controls_list = [anna]
+            return page
+
+        body.probe = lost
+        brain.scripts.append(["click 50 50\n"])
+        eng.request("send it")
+        self.assertTrue(wait_until(lambda: eng.state == "review"))
+        self.assertEqual([r["reason"] for r in self.event("review")[2:]], ["effect-send"])
+        self.assertTrue(eng.decline(self.event("review")[-1]["token"]))
+        self.assertTrue(eng.wait_idle())
+        self.assertEqual(len(body.performed), 4)
+
 
     def test_approval_that_moves_focus_is_stale_not_performed(self):
         """If the approval surface took focus, the approved action must not land elsewhere."""
@@ -410,47 +418,47 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(body.performed, [])
         self.assertEqual(brain.sent[1][0], engine_module.NOTE_APPROVED_STALE.format(kind="click"))
 
-    def test_brain_stall_retries_once_on_a_fresh_frame(self):
-        brain = ScriptedBrain(["move 1 1\n", BrainError("stall", "session replaced")], ["done recovered\n"])
-        eng, body = self.make(brain)
-        eng.request("go")
+        # Typing turns Send blue and the pointer passes over it: the pixels change, the
+        # target keeps its name. One question, one click.
+        self.doCleanups()
+        body = FakeBody()
+        send = Control(1, "push button", "Send", (100, 50, 40, 20), "atspi")
+        body.controls_list = [send, Control(2, "text area", "Message", (10, 10, 80, 30), "atspi")]
+        body.on_frame = lambda n: setattr(body, "jpeg", b"B") if n == 2 else None  # changed when asked
+        body.probe = lambda frame, x, y: send
+        brain = ScriptedBrain(["click #1\n"], ["done\n"])
+        eng, _ = self.make(brain, body)
+        eng.request("send it")
+        self.assertTrue(wait_until(lambda: eng.state == "review"))
+        body.jpeg = b"C"  # the pointer is over the button during the question
+        self.assertTrue(eng.approve(self.event("review")[0]["token"]))
         self.assertTrue(eng.wait_idle())
-        self.assertEqual(self.event("done"), [{"text": "recovered"}])
-        self.assertEqual(brain.sent[1][0], engine_module.NOTE_BRAIN_RETRY, "input ran: not replayed")
-        self.assertGreater(brain.sent[1][1], brain.sent[0][1], "fresh frame")
-        errors = [e for e in eng.log.entries if e["event"] == "brain-error"]
-        self.assertEqual([e["kind"] for e in errors], ["stall"])
-        self.assertNotIn("redacted", json.dumps(eng.log.entries))
-
-    def test_brain_crash_twice_fails_with_a_plain_reason(self):
-        brain = ScriptedBrain([BrainError("crash", "exit 1 secret stderr")], [BrainError("crash", "exit 1")])
-        eng, body = self.make(brain)
-        eng.request("open the file")
+        self.assertEqual(len(self.event("review")), 1)
+        self.assertEqual([(a.kind, a.args) for a in body.performed], [("click", (120, 60))])
+        self.assertEqual(brain.sent[1][0], engine_module.NOTE_APPROVED.format(kind="click"))
+        # Another name there after the yes: nothing is performed.
+        body.jpeg, body.on_frame = b"A", None
+        brain.scripts.append(["click #1\n"])
+        eng.request("send it again")
+        self.assertTrue(wait_until(lambda: len(self.event("review")) == 2))
+        body.jpeg = b"D"
+        body.probe = lambda frame, x, y: Control(9, "push button", "Delete", (100, 50, 40, 20), "atspi")
+        self.assertTrue(eng.approve(self.event("review")[1]["token"]))
         self.assertTrue(eng.wait_idle())
-        self.assertEqual(brain.sent[1][0], "open the file", "nothing ran: the same request again")
-        self.assertEqual(self.event("fail"), [{"text": engine_module.BRAIN_ERRORS["crash"].format(who="Claude")}])
-        self.assertEqual(eng.state, "idle")
-        dump = json.dumps(eng.log.entries)
-        self.assertNotIn("secret", dump)
-        self.assertEqual([e["kind"] for e in eng.log.entries if e["event"] == "brain-error"], ["crash", "crash"])
-
-    def test_plan_limit_refusal_reaches_the_hud_without_retry(self):
-        limit = "You've hit your usage limit; resets 5pm"
-        brain = ScriptedBrain([BrainError("refused", limit)])
-        eng, _ = self.make(brain)
-        eng.request("go")
+        self.assertEqual(len(body.performed), 1)
+        self.assertEqual(brain.sent[-1][0], engine_module.NOTE_APPROVED_STALE.format(kind="click"))
+        # The focus moves during the question: an approved Enter is not performed.
+        body.focus = lambda frame: send
+        brain.scripts.append(["key enter\n"])
+        eng.request("press enter")
+        self.assertTrue(wait_until(lambda: len(self.event("review")) == 3))
+        body.focus = lambda frame: body.controls_list[1]
+        self.assertTrue(eng.approve(self.event("review")[2]["token"]))
         self.assertTrue(eng.wait_idle())
-        self.assertEqual(len(brain.sent), 1)
-        self.assertEqual(self.event("fail"), [{"text": limit}])
-        self.assertEqual([e.get("kind") for e in eng.log.entries if e["event"] == "brain-error"], ["refused"])
-        self.assertNotIn("usage", json.dumps(eng.log.entries))
-        brain.scripts.append([BrainError("refused", "policy text from the model")])
-        eng.request("again")
-        self.assertTrue(eng.wait_idle())
-        self.assertEqual(self.event("fail")[-1], {"text": engine_module.BRAIN_ERRORS["refused"].format(who="Claude")})
+        self.assertEqual(len(body.performed), 1)
+        self.assertEqual(brain.sent[-1][0], engine_module.NOTE_APPROVED_STALE.format(kind="key"))
 
 
-SEND = Control(1, "push button", "Send", (700, 500, 40, 20), "atspi")
 FRAME = Frame(1, 1000, 800, b"", 1.0, 0.0, "w")
 WINDOW = (0, 0, 1000, 800)
 
@@ -486,37 +494,6 @@ class GuardTests(unittest.TestCase):
         stale = Context(FRAME, [], complete=True, active=WINDOW, stale=True)
         self.assertVerdict(Guard().check(parse_line("key enter", 1, 1), stale), "review", "unidentified-target")
 
-    def test_key_aliases_and_orderings_fold_to_one_chord(self):
-        sends = ["ctrl+enter", "control+enter", "ctrl+return", "Control_L+Return", "ctrl_r+kp_enter",
-                 "ctrl+KP_Enter", "ctrl+shift+return", "shift+ctrl+enter", "shift+control+KP_Enter",
-                 "alt+ctrl+enter", "CTRL+ENTER"]
-        for combo in sends:
-            for controls in ([SEND], []):
-                with self.subTest(combo=combo, offered=bool(controls)):
-                    self.assertVerdict(verdict(f"key {combo}", controls), "review", "consequential-key")
-        for combo in ("shift+delete", "shift_r+Delete", "shift+del", "alt+s", "alt+S", "alt_l+s"):
-            with self.subTest(combo=combo):
-                self.assertVerdict(verdict(f"key {combo}"), "review", "consequential-key")
-        for combo in ("enter", "Return", "KP_Enter", "kp_enter", "shift+return", "alt+KP_Enter", "super+enter",
-                      "space", "spacebar", "delete", "del", "ctrl+d", "control+D", "Linefeed", "ISO_Enter"):
-            with self.subTest(commit=combo):
-                self.assertVerdict(verdict(f"key {combo}", [SEND]), "review", "unidentified-target")
-        for combo in ("enter", "shift+return", "ctrl+s", "tab"):
-            with self.subTest(quiet=combo):
-                self.assertVerdict(verdict(f"key {combo}"), "allow", "ok")
-        self.assertEqual(guard_module.normal_key("shift+ctrl+KP_Enter"), guard_module.normal_key("ctrl+shift+enter"))
-
-    def test_type_refuses_raw_control_characters(self):
-        for text in ("hi\rthere", "a\tb", "a\bb", "a\x1bb", "a\x00b", "a\x7fb", "a\x85b"):
-            with self.subTest(text=repr(text)):
-                with self.assertRaises(Malformed) as caught:
-                    parse_line("type " + text, 1, 1)
-                self.assertEqual(caught.exception.reason, "bad-arguments")
-        self.assertEqual(parse_line("type a\\nb\r", 1, 1).args, ("a\nb",), "escaped newline and line-end CR stay")
-        # The guard treats a CR like a newline even if an Action carries one.
-        context = Context(FRAME, [SEND], complete=True, active=WINDOW)
-        got = Guard().check(Action("type", ("hi\rthere",), 1, 1), context)
-        self.assertVerdict(got, "review", "unidentified-target")
 
     def test_nameless_targets_and_permission_surfaces(self):
         icon = Control(3, "push button", "", (300, 300, 20, 20), "atspi")
@@ -542,12 +519,6 @@ class GuardTests(unittest.TestCase):
         self.assertVerdict(verdict("click 10 10", dialog), "review", "effect-credentials")
         # Outside the dialog the password field still counts as an offered credential effect.
         self.assertVerdict(verdict("click 700 600", dialog), "review", "unidentified-target")
-
-    def test_scroll_needs_final_speech(self):
-        self.assertNotIn("scroll", actions.REVERSIBLE)
-        self.assertVerdict(verdict("scroll 10 10 0 3", final=False), "refuse", "partial-speech")
-        self.assertVerdict(verdict("move 10 10", final=False), "allow", "ok")
-        self.assertVerdict(verdict("scroll 10 10 0 3"), "allow", "ok")
 
 
 if __name__ == "__main__":

@@ -54,7 +54,7 @@ def command(app: str, program: str, target: str, work: Path) -> list[str]:
         argv = [
             program, f"--user-data-dir={work / 'chrome'}", "--no-first-run",
             "--no-default-browser-check", "--disable-sync", "--password-store=basic",
-            "--disable-features=Translate", "--new-window", target,
+            "--disable-features=Translate,OutdatedBuildDetector", "--new-window", target,
         ]
     elif app == "libreoffice":
         argv = [program, "--norestore", "--nologo",

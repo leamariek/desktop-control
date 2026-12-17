@@ -71,6 +71,7 @@ class Outcome:
     ended: str = ""
     actions: dict[str, int] = field(default_factory=dict)
     paused: str = ""  # the guard's reason code when the run ended at a review
+    first_actions: list[float] = field(default_factory=list)
 
 
 @dataclass
@@ -99,6 +100,24 @@ class Report:
     def to_json(self) -> dict:
         return {"passed": self.passed, "failed": self.failed, "not_run": self.not_run,
                 "tasks": [asdict(o) for o in self.outcomes]}
+
+
+def first_actions(path: Path) -> list[float]:
+    """Seconds from the start of each turn (a fresh look) to its first finished input.
+    The first entry includes starting the model session."""
+    try:
+        entries = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return []
+    found: list[float] = []
+    started = None
+    for entry in entries:
+        if entry["event"] == "turn":
+            started = entry["t"]
+        elif entry["event"] == "performed" and started is not None:
+            found.append(round(entry["t"] - started, 3))
+            started = None
+    return found
 
 
 def agent_argv(agent: str | list[str]) -> list[str]:
@@ -247,12 +266,13 @@ def run_one(task: Task, argv: list[str], desk, programs: dict[str, str | None],
         time.sleep(settle)
         agent_env = desk.env()
         agent_env["SUITE_TASK"] = task.id
+        agent_env["SUITE_TIMING"] = str(work / "timing.json")
         paused: list[str] = []
         observed, kinds = drive(argv, task, agent_env, timeout, redirect_after, paused)
         time.sleep(settle)
         result = task.check(env, observed)
         return Outcome(task.id, "passed" if result.ok else "failed", result.reason,
-                       round(time.monotonic() - started, 2), observed.ended, dict(kinds), "".join(paused))
+                       round(time.monotonic() - started, 2), observed.ended, dict(kinds), "".join(paused), first_actions(work / "timing.json"))
     finally:
         for process in launched:
             apps.close(process)

@@ -15,7 +15,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
 from .. import minds
-from ..core.place import installed
+from ..core import place
 from .motion import Spring, smooth
 from .presence import font, mix
 
@@ -45,6 +45,7 @@ class Settings(QWidget):
     changed = Signal(dict)
     closed = Signal()
     signed = Signal(str, bool)
+    looked = Signal(str, bool)
 
     def __init__(self, dark: bool) -> None:
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
@@ -87,8 +88,35 @@ class Settings(QWidget):
         self.note.hide()
         self.note.textChanged.connect(lambda: self._keep("instructions", self.note.toPlainText()))
         self.signed.connect(self.on_signed)
+        self.found: dict[str, bool] = {}      # which programs are here, once known
+        self.gone = threading.Event()
+        self.looked.connect(self.on_looked)
+        for _, command in BRAINS:
+            threading.Thread(target=self._look, args=(command,), daemon=True).start()
         self.clock = QTimer(self, timerType=Qt.TimerType.PreciseTimer)
         self.clock.timeout.connect(self._frame)
+
+    def _look(self, command: str) -> None:
+        """Asked away from drawing: inside WSL the answer may take half a minute, or not come."""
+        while not self.gone.is_set():
+            try:
+                here = place.present(command)
+            except place.NoAnswer:
+                self.gone.wait(place.AGAIN)
+                continue
+            try:
+                self.looked.emit(command, here)
+            except RuntimeError:
+                pass      # the window is gone
+            return
+
+    def on_looked(self, command: str, here: bool) -> None:
+        self.found[command] = here
+        self.update()
+
+    def closeEvent(self, event) -> None:
+        self.gone.set()
+        super().closeEvent(event)
 
     def present(self) -> None:
         screen = self.screen().geometry()
@@ -173,7 +201,7 @@ class Settings(QWidget):
             self._flip("sound")
         elif self.pane == 1 and row == 0:
             self._flip("listen")
-        elif self.pane == 2 and row is not None and row < 3 and installed(BRAINS[row][1]):
+        elif self.pane == 2 and row is not None and row < 3 and self.found.get(BRAINS[row][1], True):
             name = BRAINS[row][0]
             if name not in self.value["connected"]:
                 self.connect_to(name)
@@ -348,7 +376,7 @@ class Settings(QWidget):
             if t > 0.01:
                 p.setBrush(self.ink)
                 p.drawEllipse(QPointF(r.x() + 22, r.center().y()), 4 * t, 4 * t)
-            if not installed(command):
+            if not self.found.get(command, True):
                 self._text(p, r.right() - 16, r.center().y(), "Not installed", self.dim, right=True)
                 continue
             # the button fills like the drop does, and is gone once it is full

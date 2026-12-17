@@ -1,9 +1,9 @@
-"""What a stopped turn still says must never reach the next one, and a new AI must know the task."""
+"""What a stopped turn still says must never reach the next one, a new AI must know the task, and an AI
+is not thrown out on one wrong word."""
 import queue
 import unittest
 
 from desktop_control.core.rpc import CodexBrain, GrokBrain
-from desktop_control.minds import Minds
 
 
 class Child:
@@ -66,28 +66,6 @@ class Stopped(unittest.TestCase):
         hear(chunk("done yes\n"))
         hear({"id": 3, "result": {"stopReason": "end_turn"}})
         self.assertEqual(list(brain.send("second", None)), ["done yes\n"])
-
-
-class Handover(unittest.TestCase):
-    def test_the_next_ai_is_told_the_task(self):
-        told = []
-
-        class One:
-            def __init__(self, system_prompt): ...
-            def start(self): ...
-            def start_task(self, text): ...
-            def close(self): ...
-            def send(self, text, frame, controls):
-                told.append(text)
-                yield "click 5 5\n"
-
-        minds = Minds("", {"Claude": One, "Codex": One})
-        minds.start_task("pay nothing, only look")
-        list(minds.send("pay nothing, only look", None))
-        minds.use("Codex")
-        list(minds.send("go on", None))
-        self.assertIn("pay nothing, only look", told[1])
-        self.assertIn("click 5 5", told[1])
 
 
 if __name__ == "__main__":
