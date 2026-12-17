@@ -142,6 +142,7 @@ class Ear(QObject):
         self.turn = 0
         self.text = ""
         self.used = self.tail = self.warmed = self.stopped = 0.0
+        self.ending = False          # the person said it is complete
         self.bar = LOUD              # what counts as sound in this room
         self.spoken = 0.0            # when Codex was last sent something loud
         self.said: deque[np.ndarray] = deque(maxlen=1500)    # this sentence as sent, for a new line if this one is lost
@@ -161,12 +162,32 @@ class Ear(QObject):
 
     def listen(self) -> None:
         self.text, self.listening, self.tail, self.lost, self.spoke = "", True, 0.0, 0, False
+        self.ending = False
         self.turn += 1
         self.sound.clear()
         self.said.clear()
         self._want()
         self.loop.call_soon_threadsafe(self.awake.set)
         threading.Thread(target=self._record, args=(self.turn,), daemon=True).start()
+
+    def finish(self) -> None:
+        """The person says the sentence is complete. The microphone closes now; `finished` comes with the last word."""
+        self.ending = True
+
+    def _settle(self, turn: int) -> None:
+        """Codex gives the last word a little after the sound: wait for it, so that no "not" gets lost."""
+        began = changed = time.monotonic()
+        before = self.text
+        while self.listening and self.turn == turn:
+            time.sleep(0.02)
+            now = time.monotonic()
+            if self.text != before:
+                before, changed = self.text, now
+            quiet = now - max(began + 0.5, changed)
+            if self.text and quiet > 0.7 and len(self.sound) < 10 or quiet > 4:
+                self._end()
+                self.tail = now + 1.8      # a word that comes later still is added by `late`
+                self.finished.emit(self.text)
 
     def rest(self) -> None:
         """Listening ends, by the person's hand. Nothing is said then: the app shows no reason once it stopped listening."""
@@ -198,7 +219,7 @@ class Ear(QObject):
         before, mute, due = "", 0, 0.0
         levels: deque[float] = deque(maxlen=150)      # 3 s: the quiet fifth of them is the room itself
         try:
-            while self.listening and self.turn == turn:
+            while self.listening and self.turn == turn and not self.ending:
                 data = microphone.read()
                 mute = mute + 1 if mute >= 0 and not data.any() else -1      # -1: it gave a sound since it was opened
                 if mute > MUTE:
@@ -227,6 +248,9 @@ class Ear(QObject):
             self.failed.emit(str(error))
         finally:
             microphone.close()
+        if self.ending and self.turn == turn:
+            self.level.emit(0.0)
+            self._settle(turn)
 
     # -- the line to Codex
 
@@ -301,7 +325,7 @@ class Ear(QObject):
                 if self.next > now:
                     await asyncio.sleep(self.next - now)
                 # behind: what was said while the line was opening goes out a little faster
-                self.next = max(self.next, now - 0.1) + (0.0125 if len(ear.sound) > 3 else 0.02)
+                self.next = max(self.next, now - 0.1) + (0.008 if ear.ending else 0.0125 if len(ear.sound) > 3 else 0.02)
                 while len(ear.sound) > 3 and np.abs(ear.sound[0]).max() < 200:
                     ear.sound.popleft()      # nobody was speaking yet
                 if ear.sound:

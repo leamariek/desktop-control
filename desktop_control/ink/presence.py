@@ -77,6 +77,8 @@ class Presence:
         self.loudness = Spring(0, 0.16)
         self.working = False
         self.stop_word = Spring(0, 0.22)
+        self.sendable = False        # the edge offers Send beside the words
+        self.send_word = Spring(0, 0.16)
         self.who, self.who_before = "", ""      # the AI at work
         self.roll = Spring(1, 0.30, 0.82)
         self.who_room = Spring(0, 0.30, 0.9)
@@ -187,7 +189,12 @@ class Presence:
     def _input_shift(self) -> float:
         if not self.open:
             return 0.0
-        return (self.who_room.value - (self._stop_room() + 22 if self.working else 0)) / 2
+        return (self.who_room.value - self._right_room()) / 2
+
+    def _right_room(self) -> float:
+        """What stands to the right of the words: Send, and Stop while there is work."""
+        return (self.word_size.horizontalAdvance("Send") + 22 if self.sendable and self.text else 0) \
+            + (self._stop_room() + 22 if self.working else 0)
 
     def use(self, who: str) -> None:
         """Change which AI takes the next request. The names roll like a counter."""
@@ -201,7 +208,7 @@ class Presence:
         if self.open:
             rows = self.lines()
             widest = max(self.text_size.horizontalAdvance(t) for _, t in rows)
-            w = max(96.0, widest + 2 * PAD) + (self._stop_room() + 22 if self.working else 0)
+            w = max(96.0, widest + 2 * PAD) + self._right_room()
             return w + self.who_room.target, 42 + LINE * (len(rows) - 1)
         if self.now < self.result_until:
             return self.text_size.horizontalAdvance(self.result) + 2 * PAD, 40
@@ -222,6 +229,13 @@ class Presence:
         room = self._stop_room()
         right = self.middle + self.w.value / 2 - (PAD if self.open else 17)
         return QRectF(right - room - 10, 0, room + 22, min(self.h.value, 42))
+
+    def send_rect(self) -> QRectF:
+        if not (self.open and self.sendable and self.text):
+            return QRectF()
+        room = self.word_size.horizontalAdvance("Send")
+        right = self.middle + self.w.value / 2 - PAD - (self._stop_room() + 22 if self.working else 0)
+        return QRectF(right - room - 10, 0, room + 20, min(self.h.value, 42))
 
     def edge_rect(self) -> QRectF:
         grow = 14 if not self.open and not self.working else 2
@@ -307,10 +321,11 @@ class Presence:
         self.h.to(h)
         self.stop_word.to(1 if self.working and self.now >= self.result_until
                           and (self.steady or self.now - self.sunk_at > 0.26) else 0)
+        self.send_word.to(1 if self.open and self.sendable and self.text else 0)
         self.result_word.to(1 if self.now < self.result_until - 0.22 else 0)
         if self.text:
             self.origin.to(-self.text_size.horizontalAdvance(self.text) / 2)
-        for s in (self.w, self.h, self.origin, self.loudness, self.stop_word, self.result_word, self.size,
+        for s in (self.w, self.h, self.origin, self.loudness, self.stop_word, self.send_word, self.result_word, self.size,
                   self.tip, self.caret, self.press, self.think, self.warm, self.pause, *self.away,
                   self.roll, self.who_room,
                   self.note_w, self.note_on, self.hold, self.tone):
@@ -515,6 +530,10 @@ class Presence:
             p.setFont(self.word_font)
             p.setPen(self._tone(self.paper, self.stop_word.value * (0.62 if self.open else 1)))
             p.drawText(QPointF(r.x() + 10, min(25.8, self.h.value * 0.5 + 4.7)), "Stop")
+        if self.send_word.value > 0.02 and (r := self.send_rect()).width():
+            p.setFont(self.word_font)
+            p.setPen(self._tone(self.paper, self.send_word.value))
+            p.drawText(QPointF(r.x() + 10, 25.8), "Send")
         if self.who and (self.open or (self.working and self.stop_word.value > 0.02)):
             t, seen = self.roll.value, 1.0 if self.open else self.stop_word.value
             p.setFont(self.word_font)

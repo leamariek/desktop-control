@@ -294,7 +294,7 @@ class App(QObject):
             self.ear = Ear()
             self.ear.words.connect(self.on_words)
             self.ear.level.connect(lambda v: self.ink.loudness.to(v if self.hearing else 0.0))
-            self.ear.finished.connect(lambda _: self.hearing and self.submit())
+            self.ear.finished.connect(self.on_sentence)
             self.ear.late.connect(self.on_late)
             self.ear.failed.connect(self.on_deaf)
 
@@ -302,6 +302,10 @@ class App(QObject):
         if self.hearing:
             self.ink.hear(words, minds.NAMES)
             self.minds.use(self.ink.who)      # named first, so ready by the end of the sentence
+
+    def on_sentence(self, words: str) -> None:
+        if self.hearing:
+            self.submit() if words.strip() else self.by_hand()
 
     def on_late(self, words: str) -> None:
         """The sentence had one more word. Ask again with all of it, as long as nothing was done yet."""
@@ -359,17 +363,29 @@ class App(QObject):
         if not self.ink.alive and not self.ink.open and self.state == "idle":
             self.settle(self.chosen())
 
+    def send(self) -> None:
+        """Send, by the word in the edge or by Ctrl+Space again. Spoken words go with the last one understood."""
+        if self.hearing:
+            self.ink.sendable = False
+            self.ear.finish()
+        else:
+            self.submit()
+
     def by_hand(self) -> None:
         """From speaking to typing. What was heard stays, to be corrected or sent."""
         self.hush()
+        self.ink.sendable = True
         self.sheet.take_keys(True)
 
     def summon(self) -> None:
         if self.ink.open:
-            return self.by_hand() if self.hearing else self.dismiss()
+            if not self.hearing:
+                return self.dismiss()
+            return self.send() if self.ink.text or self.ear.spoke else self.by_hand()
         if not self.ink.alive:
             self.settle(self.chosen())
         self.ink.listen()
+        self.ink.sendable = True
         self.engine.hold(True)
         self.engine.glance()
         self.hearing = self.ear is not None and self.kept["listen"] and time.monotonic() >= self.deaf_until
@@ -458,8 +474,12 @@ class App(QObject):
                 return self.answer(i == 0)
         if self.ink.working and self.ink.stop_rect().contains(at):
             self.stop()
-        elif y < 60 and (self.hearing or not self.ink.open):
-            self.summon()      # while it listens, a click on the edge means typing
+        elif self.ink.send_rect().contains(at):
+            self.send()
+        elif y < 60 and self.hearing:
+            self.by_hand()     # a click on the words: to correct them
+        elif y < 60 and not self.ink.open:
+            self.summon()
 
     def answer(self, yes: bool) -> None:
         token, self.token = self.token, None
