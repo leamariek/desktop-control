@@ -67,7 +67,7 @@ git clone https://github.com/leamariek/desktop-control && cd desktop-control
 Then press **Ctrl+Space** and say or type what you want. Programs that are signed in are connected at once. For the others, type `settings` and press Connect.
 
 - **Choose the AI** by saying its name first: *Codex, why was December so expensive? Show me*.
-- **Voice** needs Codex signed in with a ChatGPT plan. Codex writes down what you say, whichever AI does the work. The microphone is open only while the edge is open, and the sound goes to OpenAI. Press **Ctrl+Space** again or click *Send* when you are done, or just stop talking. To correct the words or type, click them.
+- **Voice** needs Codex signed in with a ChatGPT plan. Codex writes down what you say, whichever AI does the work. The microphone is open only while the edge is open, and the sound goes to OpenAI. Press **Ctrl+Space** again or click *Send* when you are done. It also sends by itself after 4 seconds without a new word. To correct the words or type, click them.
 
 ## Playground
 

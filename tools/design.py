@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 REFERENCE = ROOT / "tests" / "design"
 STEP, SCALE = 1 / 60, 2.0
 # One picture per form that can break on its own, and dark where the tone decides.
-KEEP = {f"light-{n}" for n in ("listen", "let-go-17", "at-work", "think", "point", "pause", "write", "draw", "note",
+KEEP = {f"light-{n}" for n in ("listen", "send", "let-go-17", "at-work", "think", "point", "pause", "write", "draw", "note",
                                "ask", "done", "settings-subscriptions")}
 KEEP |= {f"dark-{n}" for n in ("listen", "note", "settings-subscriptions")}
 
@@ -88,6 +88,12 @@ def _everything():
         yield f"{tone}-names-roll", picture(ink, 70, ground)
         run(ink, 0.9)
         yield f"{tone}-listen", picture(ink, 70, ground)
+        other = fresh()
+        other.working = other.steady = other.sendable = True
+        other.listen()
+        other.hear("Codex, answer Mara")
+        run(other, 1.2)
+        yield f"{tone}-send", picture(other, 70, ground)
         ink.loudness.to(0)
         run(ink, 0.4)
         ink.release()

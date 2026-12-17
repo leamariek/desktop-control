@@ -24,8 +24,8 @@ from .core.rpc import CodexBrain
 
 RATE, STEP = 48000, 960            # 20 ms
 WARM = 180.0                       # how long the line stays open after the last word
-QUIET, LOUD = 1.1, 0.012           # seconds of silence that end a sentence, and the least that counts as sound
-SPENT = 2.6                        # no new word for this long ends it too, however loud the room is
+LOUD = 0.012                       # the least that counts as sound
+PATIENT = 4.0                      # no new word for this long sends the sentence, for hands that are busy
 AFTER = 3.0                        # silence sent after a sentence, so that Codex notices its end; then nothing
 UNHEARD = 2.5                      # while sound goes out, how long Codex may stay without a report on it (it sends one a second)
 AGAIN = 8.0                        # a sentence that went with its line comes back on the next one by then, or it is said
@@ -144,7 +144,6 @@ class Ear(QObject):
         self.used = self.tail = self.warmed = self.stopped = 0.0
         self.ending = False          # the person said it is complete
         self.bar = LOUD              # what counts as sound in this room
-        self.spoken = 0.0            # when Codex was last sent something loud
         self.said: deque[np.ndarray] = deque(maxlen=1500)    # this sentence as sent, for a new line if this one is lost
         self.lost = 0                # lines lost in this sentence
         self.spoke = False           # something loud was recorded in this sentence
@@ -215,7 +214,7 @@ class Ear(QObject):
             microphone = self.source()
         except OSError as error:
             return self.failed.emit(str(error))
-        self.spoken = changed = time.monotonic()
+        changed = time.monotonic()
         before, mute, due = "", 0, 0.0
         levels: deque[float] = deque(maxlen=150)      # 3 s: the quiet fifth of them is the room itself
         try:
@@ -238,9 +237,8 @@ class Ear(QObject):
                     if now > due:
                         self._end()
                         return self.failed.emit("Codex lost the line")
-                # Codex gives the last word only once it heard about QUIET of silence itself: wait a little beyond
-                if self.text and (now - max(self.spoken + QUIET, changed) > 0.35 and len(self.sound) < 10
-                                  or now - changed > SPENT and not self.lost):
+                # Loudness cannot tell a pause for thought from the end, and less so in a loud room. Words can.
+                if self.text and now - changed > PATIENT and not self.lost:
                     self._end()
                     self.tail = now + 1.8
                     self.finished.emit(self.text)
@@ -334,8 +332,6 @@ class Ear(QObject):
                         ear.said.append(data)
                 else:
                     data = np.zeros(STEP, "<i2")
-                if np.sqrt(np.mean((data / 32768.0) ** 2)) > ear.bar:
-                    ear.spoken = now
                 frame = av.AudioFrame.from_ndarray(data[None], format="s16", layout="mono")
                 frame.sample_rate, frame.pts = RATE, self.count * STEP
                 frame.time_base = fractions.Fraction(1, RATE)
