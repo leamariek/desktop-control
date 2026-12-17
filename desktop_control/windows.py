@@ -186,6 +186,7 @@ class Hands(QObject):
         self.scale = scale
         self.origin = (0, 0)      # the top left corner of the chosen screen, in real pixels
         self.claimed = False
+        self.listening = False      # only Escape is for us then
         self.swallowed: set[int] = set()
         self.eye = watch()
         self.eye.taking = False
@@ -206,7 +207,7 @@ class Hands(QObject):
                 return False
             text = "" if vk in QT_KEYS else character(vk, scan)
             self.typed.emit(int(QT_KEYS.get(vk, 0)), text)
-        elif self.claimed and vk in (RETURN_KEY, ESCAPE_KEY):
+        elif self.claimed and vk in (RETURN_KEY, ESCAPE_KEY) or self.listening and vk == ESCAPE_KEY:
             self.pressed.emit(RETURN if vk == RETURN_KEY else ESCAPE)
         else:
             if vk == ESCAPE_KEY:

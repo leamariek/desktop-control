@@ -37,6 +37,7 @@ else:
     from . import linux as system
 
 REST = 1.5
+UNUSED = 12.0      # seconds the edge listens without hearing a word
 # How the AI shows itself here. The grammar and the rules are the engine's.
 MANNERS = SYSTEM_PROMPT + """
 You are seen as a drop of ink that points, writes and draws. The user watches you.
@@ -201,6 +202,7 @@ class App(QObject):
         self.own.add(int(self.sheet.winId()))
         self.body = InkBody(self, self.ratio)
         self.minds = minds.Minds(MANNERS)
+        self.opened = 0.0
         self.ear = None
         self.hearing = False
         self.deaf_until = 0.0        # listening failed: the keyboard until then
@@ -311,7 +313,7 @@ class App(QObject):
     def hush(self) -> None:
         """The microphone closes, and the keyboard takes over."""
         if self.hearing:
-            self.hearing = False
+            self.hearing = self.hands.listening = False
             self.ear.rest()
             self.ink.loudness.to(0)
             self.ink.caret_on = True
@@ -325,6 +327,8 @@ class App(QObject):
         if self.ink.open and not self.ink.text.strip():
             self.dismiss()
             self.ink.say("No microphone found, please type" if reason in MICROPHONE else "Codex cannot listen, please type")
+        elif self.ink.open:
+            self.by_hand()
 
     def chosen(self):
         """The screen of the window in front on Windows, matched by its top left corner, which Qt leaves unscaled.
@@ -355,9 +359,14 @@ class App(QObject):
         if not self.ink.alive and not self.ink.open and self.state == "idle":
             self.settle(self.chosen())
 
+    def by_hand(self) -> None:
+        """From speaking to typing. What was heard stays, to be corrected or sent."""
+        self.hush()
+        self.sheet.take_keys(True)
+
     def summon(self) -> None:
         if self.ink.open:
-            return self.dismiss()
+            return self.by_hand() if self.hearing else self.dismiss()
         if not self.ink.alive:
             self.settle(self.chosen())
         self.ink.listen()
@@ -368,7 +377,10 @@ class App(QObject):
         if self.hearing:
             self.ear.listen()
         self.voice.play("open")
-        self.sheet.take_keys(True)
+        self.opened = self.ink.now
+        # While it listens the keyboard stays with the application in front: only Escape closes the edge.
+        self.sheet.take_keys(not self.hearing)
+        self.hands.listening = self.hearing
 
     def dismiss(self) -> None:
         self.hush()
@@ -388,12 +400,8 @@ class App(QObject):
             names = self.kept["connected"]
             ink.use(names[(names.index(ink.who) + 1) % len(names)] if ink.who in names else names[0])
         elif key == Qt.Key.Key_Backspace:
-            self.hush()
             ink.set_text(ink.text[:-1])
         elif text and text.isprintable():
-            if self.hearing:
-                self.hush()
-                ink.set_text("")      # half a heard sentence is not a draft
             ink.set_text(ink.text + text)
 
     def submit(self) -> None:
@@ -435,6 +443,8 @@ class App(QObject):
         if self.token is not None:
             if symbol == ESCAPE or now - self.asked > 0.6:
                 self.answer(symbol == RETURN)
+        elif symbol == ESCAPE and self.hearing:
+            self.dismiss()
         elif symbol == ESCAPE and self.ink.working and not self.ink.open:
             if 0.02 < now - self.escaped < 1.0:
                 self.stop()
@@ -448,8 +458,8 @@ class App(QObject):
                 return self.answer(i == 0)
         if self.ink.working and self.ink.stop_rect().contains(at):
             self.stop()
-        elif not self.ink.open and y < 60:
-            self.summon()
+        elif y < 60 and (self.hearing or not self.ink.open):
+            self.summon()      # while it listens, a click on the edge means typing
 
     def answer(self, yes: bool) -> None:
         token, self.token = self.token, None
@@ -649,6 +659,8 @@ class App(QObject):
 
     def tick(self, dt: float) -> None:
         ink = self.ink
+        if self.hearing and not ink.text and ink.now - self.opened > UNUSED:
+            self.dismiss()      # nobody spoke
         held = self.state == "paused"
         if held:
             ink.level = smooth((ink.now - self.last_touch - 0.2) / (REST - 0.2))
