@@ -7,7 +7,6 @@ Apple fonts or symbols: those are licensed for Apple's own systems only.
 from __future__ import annotations
 
 import json
-import shutil
 import threading
 from pathlib import Path
 
@@ -16,6 +15,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
 from .. import minds
+from ..core.place import installed
 from .motion import Spring, smooth
 from .presence import font, mix
 
@@ -173,7 +173,7 @@ class Settings(QWidget):
             self._flip("sound")
         elif self.pane == 1 and row == 0:
             self._flip("listen")
-        elif self.pane == 2 and row is not None and row < 3 and shutil.which(BRAINS[row][1]):
+        elif self.pane == 2 and row is not None and row < 3 and installed(BRAINS[row][1]):
             name = BRAINS[row][0]
             if name not in self.value["connected"]:
                 self.connect_to(name)
@@ -348,7 +348,7 @@ class Settings(QWidget):
             if t > 0.01:
                 p.setBrush(self.ink)
                 p.drawEllipse(QPointF(r.x() + 22, r.center().y()), 4 * t, 4 * t)
-            if not shutil.which(command):
+            if not installed(command):
                 self._text(p, r.right() - 16, r.center().y(), "Not installed", self.dim, right=True)
                 continue
             # the button fills like the drop does, and is gone once it is full

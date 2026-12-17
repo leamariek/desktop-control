@@ -5,7 +5,7 @@ Start with `playground/setup`, then `playground/run`.
 | Want to | Start at |
 | --- | --- |
 | Add an AI | `desktop_control/core/rpc.py` and `desktop_control/minds.py`: one class that streams action lines. The contract is in `desktop_control/core/__init__.py` |
-| Bring it to your desktop | `desktop_control/core/x11.py` and `desktop_control/ink/surface.py` are the two X11 files. Wayland and Windows need the same two |
+| Bring it to your desktop | Linux: `desktop_control/linux.py`, `core/x11.py` and `ink/surface.py`. Windows: `desktop_control/windows.py` and `core/win.py`. Wayland needs the same |
 | Change how it looks or moves | `desktop_control/ink/`: one flat material, one drop, no outlines |
 | Add a task to the suite | `suite/tasks.py`: a request, a fixture and a checker that reads the result itself |
 

@@ -5,6 +5,7 @@ ink moved, and draws nothing at all while the ink rests.
 """
 from __future__ import annotations
 
+import sys
 import threading
 import time
 
@@ -12,15 +13,18 @@ import numpy as np
 from PySide6.QtCore import QObject, QRect, QRectF, QSocketNotifier, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QRegion
 from PySide6.QtWidgets import QWidget
-from Xlib import X, XK, display
-from Xlib.ext import record, shape, xtest
-from Xlib.protocol import rq
 
 from . import material
 from .presence import Presence
 
+if sys.platform != "win32":
+    from Xlib import X, XK, display
+    from Xlib.ext import record, shape, xtest
+    from Xlib.protocol import rq
 
-LOCKS = (0, X.LockMask, X.Mod2Mask, X.LockMask | X.Mod2Mask)   # Caps Lock and Num Lock
+    LOCKS = (0, X.LockMask, X.Mod2Mask, X.LockMask | X.Mod2Mask)   # Caps Lock and Num Lock
+
+RETURN, ESCAPE = 0xFF0D, 0xFF1B
 
 
 class Sheet(QWidget):
@@ -39,7 +43,7 @@ class Sheet(QWidget):
         self.images: list = []
         self.painted = QRegion()
         self.regions: list[tuple[int, int, int, int]] | None = None
-        self.x11 = display.Display()
+        self._attach()
         self.show()
         self.last = time.perf_counter()
         self.frames: list[float] = []
@@ -47,6 +51,9 @@ class Sheet(QWidget):
         self.clock.timeout.connect(self._frame)
         self.clock.start(16)
         presence.wake = self.wake
+
+    def _attach(self) -> None:
+        self.x11 = display.Display()
 
     def wake(self) -> None:
         if self.clock.interval() > 16:

@@ -24,6 +24,7 @@ import builtins
 import ctypes
 import itertools
 import math
+import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -186,6 +187,10 @@ class _GdkPixbuf:
 
 def decode_jpeg(data: bytes) -> Pixels | None:
     """Decoded pixels of a JPEG frame, or None when it cannot be decoded here."""
+    if sys.platform == "win32":
+        from PySide6.QtGui import QImage
+        image = QImage.fromData(data).convertToFormat(QImage.Format.Format_RGB888)
+        return None if image.isNull() else Pixels((image.width(), image.height()), 3, image.bytesPerLine(), bytes(image.constBits()))
     codec = _GdkPixbuf.get()
     return None if codec is None else codec.decode(data)
 

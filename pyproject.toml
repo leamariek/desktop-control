@@ -11,7 +11,8 @@ license = "MIT"
 license-files = ["LICENSE", "desktop_control/ink/fonts/OFL.txt"]
 keywords = ["ai-agent", "computer-use", "claude", "codex", "grok", "linux", "desktop-automation"]
 requires-python = ">=3.11"
-dependencies = ["PySide6-Essentials>=6.10", "numpy>=2", "python-xlib>=0.33", "aiortc>=1.14,<2"]
+dependencies = ["PySide6-Essentials>=6.10", "numpy>=2", "aiortc>=1.14,<2",
+                "python-xlib>=0.33; sys_platform == 'linux'", "comtypes>=1.4; sys_platform == 'win32'"]
 
 [project.urls]
 Homepage = "https://github.com/leamariek/desktop-control"
@@ -25,4 +26,4 @@ packages = ["desktop_control", "desktop_control.core", "desktop_control.ink"]
 
 [tool.setuptools.package-data]
 desktop_control = ["commit.txt"]
-"desktop_control.ink" = ["fonts/*"]
+"desktop_control.ink" = ["fonts/*", "ink.ico"]

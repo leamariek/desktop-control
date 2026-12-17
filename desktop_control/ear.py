@@ -11,6 +11,7 @@ import ctypes
 import fractions
 import logging
 import queue
+import sys
 import threading
 import time
 from collections import deque
@@ -27,7 +28,7 @@ QUIET, LOUD = 1.1, 0.012           # seconds of silence that end a sentence, and
 log = logging.getLogger(__name__)
 
 
-class Microphone:
+class PulseMicrophone:
     """PulseAudio's default source, 20 ms at a time."""
 
     def __init__(self) -> None:
@@ -55,6 +56,65 @@ class Microphone:
 
     def close(self) -> None:
         self.pulse.pa_simple_free(self.stream)
+
+
+class WindowsMicrophone:
+    """The default recording device, 20 ms at a time."""
+
+    def __init__(self) -> None:
+        class Format(ctypes.Structure):
+            _pack_ = 1
+            _layout_ = "ms"
+            _fields_ = [("tag", ctypes.c_ushort), ("channels", ctypes.c_ushort), ("rate", ctypes.c_uint), ("bytes", ctypes.c_uint),
+                        ("align", ctypes.c_ushort), ("bits", ctypes.c_ushort), ("extra", ctypes.c_ushort)]
+
+        class Header(ctypes.Structure):
+            _fields_ = [("data", ctypes.c_void_p), ("length", ctypes.c_uint), ("recorded", ctypes.c_uint), ("user", ctypes.c_size_t),
+                        ("flags", ctypes.c_uint), ("loops", ctypes.c_uint), ("next", ctypes.c_void_p), ("reserved", ctypes.c_size_t)]
+
+        self.wave, self.size = ctypes.WinDLL("winmm"), ctypes.sizeof(Header)
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.CreateEventW.restype = ctypes.c_void_p
+        kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        self.kernel, self.event = kernel, kernel.CreateEventW(None, False, False, None)
+        self.handle = ctypes.c_void_p()
+        form = Format(1, 1, RATE, RATE * 2, 2, 16, 0)
+        if self.wave.waveInOpen(ctypes.byref(self.handle), ctypes.c_uint(0xFFFFFFFF), ctypes.byref(form),
+                                ctypes.c_void_p(self.event), None, 0x50000):
+            raise OSError("no microphone")
+        self.parts = []
+        for _ in range(12):
+            data = (ctypes.c_char * (STEP * 2))()
+            header = Header(ctypes.addressof(data), STEP * 2)
+            self.wave.waveInPrepareHeader(self.handle, ctypes.byref(header), self.size)
+            self.wave.waveInAddBuffer(self.handle, ctypes.byref(header), self.size)
+            self.parts.append((header, data))
+        self.wave.waveInStart(self.handle)
+
+    def read(self) -> np.ndarray:
+        header, data = self.parts[0]
+        for _ in range(50):
+            if header.flags & 1:
+                break
+            self.kernel.WaitForSingleObject(self.event, 20)
+        else:
+            raise OSError("the microphone went away")
+        sound = np.frombuffer(bytes(data), "<i2").copy()
+        header.flags &= ~1
+        self.wave.waveInAddBuffer(self.handle, ctypes.byref(header), self.size)
+        self.parts.append(self.parts.pop(0))
+        return sound
+
+    def close(self) -> None:
+        self.wave.waveInReset(self.handle)
+        for header, _ in self.parts:
+            self.wave.waveInUnprepareHeader(self.handle, ctypes.byref(header), self.size)
+        self.wave.waveInClose(self.handle)
+        self.kernel.CloseHandle(self.event)
+
+
+Microphone = WindowsMicrophone if sys.platform == "win32" else PulseMicrophone
 
 
 class Ear(QObject):

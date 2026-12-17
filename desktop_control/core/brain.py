@@ -25,7 +25,6 @@ import os
 import queue
 import shutil
 import subprocess
-import tempfile
 import threading
 import time
 from collections import deque
@@ -33,6 +32,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from .place import QUIET, Place
 from .model import Control, Frame, Usage
 
 log = logging.getLogger(__name__)
@@ -272,6 +272,7 @@ class _Session:
                 errors="replace",
                 bufsize=1,
                 start_new_session=True,
+                **QUIET,
             )
         except OSError as error:
             raise BrainError("start", type(error).__name__) from error
@@ -359,7 +360,8 @@ class ClaudeBrain:
         interrupt_grace: float = 2.0,
         roll_context_tokens: int = 60_000,
     ):
-        self.argv = argv or command(model, effort, system_prompt, shutil.which("claude") or "claude")
+        self._place = Place("claude")
+        self.argv = argv or self._place.command(command(model, effort, system_prompt)[1:], drop=(*AUTH_PREFIXES, *AUTH_VARIABLES))
         self.env = child_env(env)
         self.first_event_timeout = first_event_timeout
         self.idle_timeout = idle_timeout
@@ -381,7 +383,7 @@ class ClaudeBrain:
         self._input = 0
         self._output = 0
         self._note = ""
-        self._cwd = tempfile.mkdtemp(prefix="dc-brain-")
+        self._cwd = self._place.here
         self._closed = False
 
     # Protocol

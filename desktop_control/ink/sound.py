@@ -1,8 +1,9 @@
-"""Six short sounds, all from one struck, damped body. Played through PulseAudio where there is one."""
+"""Six short sounds, all from one struck, damped body. Played through PulseAudio, or by Windows itself."""
 from __future__ import annotations
 
 import ctypes
 import queue
+import sys
 import threading
 import time
 
@@ -62,6 +63,22 @@ class Voice:
         self._queue.put(name)
 
     def _run(self) -> None:
+        if sys.platform == "win32":
+            import io
+            import wave
+            import winsound
+            ready = {}
+            for name, sound in SOUNDS.items():
+                file = io.BytesIO()
+                with wave.open(file, "wb") as out:
+                    out.setnchannels(1)
+                    out.setsampwidth(2)
+                    out.setframerate(RATE)
+                    out.writeframes((np.clip(sound, -1, 1) * 32767).astype("<i2").tobytes())
+                ready[name] = file.getvalue()
+            while True:
+                winsound.PlaySound(ready[self._queue.get()], winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+
         class Spec(ctypes.Structure):
             _fields_ = [("format", ctypes.c_int), ("rate", ctypes.c_uint32), ("channels", ctypes.c_uint8)]
 

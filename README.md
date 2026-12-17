@@ -7,7 +7,7 @@
 
 <p align="center">
   <b>An open source cursor for your AI.</b><br>
-  Press Ctrl+Space and say what you want. Claude, Codex or Grok does it in the apps on your Linux desktop, and a drop of ink shows you where it is.
+  Press Ctrl+Space and say what you want. Claude, Codex or Grok does it in the apps on your Windows or Linux desktop, and a drop of ink shows you where it is.
 </p>
 
 <p align="center">
@@ -48,7 +48,16 @@ The same drop is the pointer, the text cursor, the pen and the note.
 
 ## Install
 
-For an X11 session with a compositor, such as Xfce. On Wayland it says so and stops. No root needed:
+You need Claude Code, Codex or Grok, signed in with your own plan. No administrator or root rights needed.
+
+**Windows 10 (2004 or newer) and 11.** Needs Python 3.11 or newer, or `uv`. It finds the AI programs on Windows and inside WSL:
+
+```powershell
+git clone https://github.com/leamariek/desktop-control; cd desktop-control
+.\install.cmd            # .\install.cmd -Remove takes it away again
+```
+
+**Linux, in an X11 session with a compositor** such as Xfce. On Wayland it says so and stops:
 
 ```bash
 git clone https://github.com/leamariek/desktop-control && cd desktop-control
@@ -76,12 +85,13 @@ Click into the window and press **Ctrl+Space**. Try *Answer Mara with the Decemb
 
 | | Now |
 | --- | --- |
-| **Claude** | Works by voice and by typing. Shows an answer about 2 seconds after the request is sent |
-| **Codex** | The same, also about 2 seconds. First full suite run: 23 of 30 tasks |
-| **Grok** | Connected and slower: usually 4 to 10 seconds to the first action, sometimes far longer |
-| **Voice** | Tested with recorded speech, not yet with many microphones. After a long break the first words show 2 to 3 seconds late |
-| **Known problem** | It still asks about some harmless clicks, when an application does not say what is under the pointer |
-| **Not yet** | Wayland and Windows |
+| **Claude** | Works on Windows and Linux. Shows an answer about 2 seconds after the request is sent |
+| **Codex** | The same. 26 of the 30 suite tasks on Linux |
+| **Grok** | Works on both and is slower: 3 to 8 seconds to the first action on Windows |
+| **Voice** | Tested on Linux with synthetic speech. Not tested with a real microphone, and not yet on Windows |
+| **Windows** | New. All three AIs wrote and sent a reply in a test page. Other programs are untested, and so is a second screen |
+| **Known problems** | It sometimes asks about a harmless click, and sometimes asks twice before it sends |
+| **Not yet** | Wayland |
 
 The [roadmap](ROADMAP.md) has the rest. The earlier command bar for Windows and Linux is [0.2.0.dev8](https://github.com/leamariek/desktop-control/releases/tag/v0.2.0.dev8).
 

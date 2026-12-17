@@ -953,9 +953,12 @@ class X11Body:
             window = self.active_window()
             return rgb, iw, ih, scale, window
 
+    def _encode(self, rgb: bytes, width: int, height: int) -> bytes:
+        return encode_jpeg(rgb, width, height, self.quality)
+
     def frame(self) -> Frame:
         rgb, iw, ih, scale, window = self.capture()
-        jpeg = encode_jpeg(rgb, iw, ih, self.quality)
+        jpeg = self._encode(rgb, iw, ih)
         with self._lock:
             fid = self._next_id
             self._next_id += 1

@@ -6,29 +6,30 @@ What works, and what has to be true before the next part counts as done. No date
 
 | Part | State |
 | --- | --- |
-| **Ink** | All forms, light and dark, at 1x and 2x. Approved pictures in `tests/design/` hold the look. At rest it uses 0.1 % of one processor core |
-| **Engine** | Runs on X11: sees the screen, clicks, types, scrolls, drags, stops, and waits while you use the mouse |
-| **Claude and Codex** | Both work live on their own subscription. Saying a name switches, also in the middle of a task |
-| **Grok** | Works live on its own subscription. It answered one of two test requests and ran into a timeout on the other |
-| **Voice** | Codex turns speech into words on a ChatGPT plan. Tested with synthetic speech only |
-| **Install** | `./install` and `./install --remove`, tested in an empty home folder on a private X11 desktop |
-| **Suite** | 30 tasks in a browser, an editor, a file manager and LibreOffice, checked by reading the files and pages afterwards. First full run with Codex: 23 passed. Five of the seven failures were needless questions from the app. They are fixed and pass one by one; the next full run is not counted yet |
+| **Ink** | All forms, light and dark, at 1x and 2x. Approved pictures in `tests/design/` hold the look. At rest it used 0.1 % of one processor core on Linux |
+| **Engine** | Sees the screen, clicks, types, scrolls, drags, stops, and waits while you use the mouse |
+| **Linux, X11** | Works with Claude, Codex and Grok. Saying a name switches, also in the middle of a task |
+| **Windows** | First version. Claude and Codex wrote and sent a reply in a test page in 17 seconds, Grok in 33. Reading the controls takes 0.1 seconds, against 1.5 on Linux |
+| **Voice** | Codex turns speech into words on a ChatGPT plan. Tested on Linux with synthetic speech only |
+| **Install** | One command to install and one to remove, on both. Removing is tested on Linux only |
+| **Suite** | 30 tasks in a browser, an editor, a file manager and LibreOffice, on Linux, checked by reading the files and pages afterwards. Codex: 26 passed. Claude and Grok have no full run on this version yet |
 
 ## Next
 
 | Step | Done when |
 | --- | --- |
-| 1. Everyday use | It has run in someone's own X11 session for a week, and harmless clicks no longer lead to a question |
-| 2. All three AIs | Full suite results for Claude, Codex and Grok stand here, and Grok's first action takes under 5 seconds |
-| 3. Voice | Tested with real microphones, the first action starts within 1.5 seconds, and speaking again changes course |
-| 4. Speed | Controls are read in parallel (today 1.5 seconds on a full screen), and the median time to the first action is published with the method |
-| 5. Wayland | The suite passes on GNOME, and every difference to X11 is listed |
-| 6. Windows | The suite passes on native Windows |
-| 7. Release | One install on a clean machine, one command back |
+| 1. Windows | The suite passes on Windows, with Stop, a second screen and Microsoft Office checked |
+| 2. Sending | It asks exactly once before it sends, in every application of the suite, and never sends without asking |
+| 3. Everyday use | Someone has used it for a week, and harmless clicks no longer lead to a question |
+| 4. All three AIs | Full suite results for Claude, Codex and Grok stand here, and Grok's first action takes under 5 seconds |
+| 5. Voice | Tested with real microphones, the first action starts within 1.5 seconds, and speaking again changes course |
+| 6. Speed | Controls are read in parallel on Linux, and the median time to the first action is published with the method |
+| 7. Wayland | The suite passes on GNOME, and every difference to X11 is listed |
+| 8. Release | One download, one command back |
 
 ## Python or Rust
 
-It stays in Python for now. Measured on one machine: the first answer of the AI takes 1.5 to 2 seconds, a screenshot 0.08 seconds. Reading the controls takes 1.5 seconds, and 83 % of that is waiting for the other applications. A rewrite would not shorten any of it noticeably. Rust is an option for the parts that see and click on Wayland and Windows, and for a single file to download. That is decided with step 5.
+It stays in Python for now. Measured on one machine: the first answer of the AI takes 1.5 to 2 seconds, a screenshot 0.08 seconds. Reading the controls takes 1.5 seconds, and 83 % of that is waiting for the other applications. A rewrite would not shorten any of it noticeably. On Windows the system calls are reached directly from Python and are fast enough. Rust is an option for Wayland and for a single file to download. That is decided with steps 7 and 8.
 
 ## Earlier preview
 

@@ -17,11 +17,11 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 # Everything that may be in a release. A tracked file outside this list stops the build.
 ALLOWED = (
-    ".gitignore", "CONTRIBUTING.md", "LICENSE", "README.md", "ROADMAP.md", "install", "pyproject.toml",
+    ".gitignore", "CONTRIBUTING.md", "LICENSE", "README.md", "ROADMAP.md", "install", "install.cmd", "install.ps1", "pyproject.toml",
     "assets/*.png", "assets/*.gif",
     "desktop_control/*.py",
     "desktop_control/core/*.py", "desktop_control/ink/*.py",
-    "desktop_control/ink/fonts/Inter.ttf", "desktop_control/ink/fonts/OFL.txt",
+    "desktop_control/ink/ink.ico", "desktop_control/ink/fonts/Inter.ttf", "desktop_control/ink/fonts/OFL.txt",
     "playground/*.py", "playground/README.md", "playground/run", "playground/setup",
     "playground/fixtures/*.py", "playground/fixtures/*.html",
     "suite/*.py", "tests/test_*.py", "tests/design/*.png", "tools/*.py", "tools/build-requirements.txt",

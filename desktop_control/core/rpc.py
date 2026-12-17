@@ -11,15 +11,14 @@ import itertools
 import json
 import os
 import queue
-import shutil
 import subprocess
-import tempfile
 import threading
 import time
 from collections.abc import Iterator, Sequence
 from typing import Any
 
 from .brain import SYSTEM_PROMPT, BrainError, _TaskState, user_message
+from .place import QUIET, Place, installed
 from .model import Control, Frame, Usage
 
 # Anything that would bill an API account instead of the subscription.
@@ -35,8 +34,8 @@ class Child:
 
     def __init__(self, argv: list[str], cwd: str, jsonrpc: bool, env: dict[str, str] | None = None) -> None:
         self.extra = {"jsonrpc": "2.0"} if jsonrpc else {}
-        self.process = subprocess.Popen(argv, cwd=cwd, env=subscription_env() | (env or {}), stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        self.process = subprocess.Popen(argv, cwd=cwd, env=subscription_env() | (env or {}), encoding="utf-8", stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1, **QUIET)
         self.ids = itertools.count(1)
         self.waiting: dict[int, queue.Queue] = {}
         self.heard: queue.Queue = queue.Queue()      # notifications, and answers nobody waits for
@@ -115,7 +114,8 @@ class RpcBrain:
         self.session = ""
         self.spare = ""          # the next task's session, opened ahead: a new one is slow to its first word
         self.state = _TaskState()
-        self.cwd = tempfile.mkdtemp(prefix="dc-brain-")
+        self.place = Place(self.program)
+        self.cwd = self.place.here
         self._stop = threading.Event()
         self._fresh = True
         self._lock = threading.RLock()
@@ -129,10 +129,9 @@ class RpcBrain:
             if self._closed:
                 raise BrainError("start", "closed")
             if self.child is None or not self.child.alive:
-                path = shutil.which(self.program)
-                if path is None:
+                if not installed(self.program):
                     raise BrainError("start", f"{self.program} is not installed")
-                self.child = self._open(path)
+                self.child = self._open()
                 self.session = self.spare = ""
             if not self.session:
                 self.session, self.spare = self.spare or self._new_session(), ""
@@ -206,14 +205,14 @@ class RpcBrain:
         self._stop.set()
         if self.child is not None:
             self.child.close()
-        shutil.rmtree(self.cwd, ignore_errors=True)
+        self.place.clear()
 
     # -- what differs
 
     def _picture(self, frame: Frame) -> bytes:
         return frame.jpeg
 
-    def _open(self, path: str) -> Child: ...
+    def _open(self) -> Child: ...
     def _new_session(self) -> str: ...
     def _begin(self) -> None: ...
     def _prompt(self, words: str, picture: str | None) -> None: ...
@@ -229,9 +228,9 @@ class CodexBrain(RpcBrain):
     # the person's own hooks and additions belong to their coding, not to this
     without = ("apps", "plugins", "hooks", "goals", "multi_agent", "shell_snapshot")
 
-    def _open(self, path: str) -> Child:
-        child = Child([path, "app-server", *(x for f in self.without for x in ("--disable", f)),
-                       "-c", "mcp_servers={}", "-c", "project_doc_max_bytes=0"], self.cwd, False)
+    def _open(self) -> Child:
+        child = Child(self.place.command(["app-server", *(x for f in self.without for x in ("--disable", f)),
+                                          "-c", "mcp_servers={}", "-c", "project_doc_max_bytes=0"], drop=KEYS), self.cwd, False)
         child.call("initialize", {"clientInfo": {"name": "desktop-control", "version": "1"},
                                   "capabilities": {"experimentalApi": True}})
         child.tell("initialized")
@@ -246,7 +245,7 @@ class CodexBrain(RpcBrain):
 
     def _new_session(self) -> str:
         made = self.child.call("thread/start", {
-            "ephemeral": True, "cwd": self.cwd, "sandbox": "read-only", "approvalPolicy": "never", "environments": [],
+            "ephemeral": True, "cwd": self.place.folder, "sandbox": "read-only", "approvalPolicy": "never", "environments": [],
             "model": self.model, "baseInstructions": self.system_prompt, "config": {"web_search": "disabled"}})
         return made["thread"]["id"]
 
@@ -340,22 +339,26 @@ class GrokBrain(RpcBrain):
     """
 
     program = "grok"
-    model, effort = "grok-4.6", "minimal"
+    model, effort = "grok-4.6", "low"
     asked = 0
     owed = 0      # a turn that was cut and has not ended yet
 
-    def _open(self, path: str) -> Child:
+    def _open(self) -> Child:
         # The person's own Grok may be set to approve everything and to bring its servers along. Not here:
-        # every tool denied, the searches xAI runs on its own side switched off (they are asked nobody),
-        # and the kernel keeps it in its empty folder.
-        profile = os.path.join(self.cwd, "ink.md")
-        with open(profile, "w", encoding="utf-8") as out:      # without this file it has all its tools in view
-            out.write("---\nname: ink\ndescription: Answers a picture in action lines\ntools: todo_write\n"
-                      f"mcpInheritance: none\n---\n{self.system_prompt}\n{RULER}\n")
-        child = Child([path, "--deny", "*", "--permission-mode", "dontAsk", "--no-subagents",
-                       "--disable-web-search", "--sandbox", "strict", "agent", "--no-leader", "--model", self.model, "--reasoning-effort", self.effort,
-                       "--agent-profile", profile, "stdio"],
-                      self.cwd, True, {"GROK_BACKEND_SEARCH": "0", "GROK_CONFIG": '{"features": {"backend_tools": false}}'})
+        # no tool in view, every one denied, the searches xAI runs on its own side switched off (they ask
+        # nobody), and the kernel keeps it in its empty folder. It has to be given one tool to take the rest
+        # away, and that one is taken away again. With a tool in view it thinks ten times as long.
+        profile = ("---\nname: ink\ndescription: Answers a picture in action lines\ntools: ask_user_question\n"
+                   "disallowedTools: ask_user_question, search_tool, use_tool\nmcpInheritance: none\n---\n"
+                   f"{self.system_prompt}\n{RULER}\n")
+        # The flag for the thinking level is not heard in this mode; the configuration is.
+        quiet = {"GROK_BACKEND_SEARCH": "0", "GROK_CONFIG": json.dumps(
+            {"features": {"backend_tools": False}, "models": {"default_reasoning_effort": self.effort}})}
+        argv = self.place.command(
+            ["--deny", "*", "--permission-mode", "dontAsk", "--no-subagents", "--disable-web-search", "--sandbox", "strict",
+             "agent", "--no-leader", "--model", self.model, "--reasoning-effort", self.effort,
+             "--agent-profile", f"{self.place.folder}/ink.md", "stdio"], {"ink.md": profile}, quiet, KEYS)
+        child = Child(argv, self.cwd, True, quiet)
         child.call("initialize", {"protocolVersion": 1, "clientCapabilities": {
             "fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}})
         return child
@@ -364,7 +367,7 @@ class GrokBrain(RpcBrain):
         self.ended = True
 
     def _new_session(self) -> str:
-        made = self.child.call("session/new", {"cwd": self.cwd, "mcpServers": [],
+        made = self.child.call("session/new", {"cwd": self.place.folder, "mcpServers": [],
                                                "_meta": {"systemPromptOverride": f"{self.system_prompt}\n{RULER}"}})
         return made["sessionId"]
 

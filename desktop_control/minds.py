@@ -6,14 +6,14 @@ what was asked and done so far. Signing in is left to each program's own command
 from __future__ import annotations
 
 import logging
-import shutil
 import subprocess
 import threading
 from collections.abc import Iterator, Sequence
 
-from .core.brain import BrainError, ClaudeBrain, _TaskState, child_env
+from .core.brain import AUTH_PREFIXES, AUTH_VARIABLES, BrainError, ClaudeBrain, _TaskState, child_env
 from .core.model import Control, Frame, Usage
-from .core.rpc import CodexBrain, GrokBrain, subscription_env
+from .core.place import QUIET, Place, installed
+from .core.rpc import KEYS, CodexBrain, GrokBrain, subscription_env
 
 NAMES = ("Claude", "Codex", "Grok")
 MAKE = {"Claude": ClaudeBrain, "Codex": CodexBrain, "Grok": GrokBrain}
@@ -22,6 +22,7 @@ CHECK = {"Claude": (("claude", "auth", "status"), '"authmethod": "claude.ai"'),
          "Codex": (("codex", "login", "status"), "using chatgpt"),
          "Grok": (("grok", "models"), "logged in with grok.com")}
 SIGN_IN = {"Claude": ("claude", "auth", "login"), "Codex": ("codex", "login"), "Grok": ("grok", "login", "--oauth")}
+DROP = (*AUTH_PREFIXES, *AUTH_VARIABLES, *KEYS)
 log = logging.getLogger(__name__)
 
 
@@ -32,12 +33,16 @@ def _env() -> dict[str, str]:
 def signed_in(name: str) -> bool:
     """Whether the program is here and signed in with a subscription. Takes up to a few seconds."""
     command, yes = CHECK[name]
-    if shutil.which(command[0]) is None:
+    if not installed(command[0]):
         return False
+    place = Place(command[0])
     try:
-        said = subprocess.run(command, env=_env(), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+        said = subprocess.run(place.command(list(command[1:]), drop=DROP), env=_env(), stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, **QUIET)
     except (OSError, subprocess.TimeoutExpired):
         return False
+    finally:
+        place.clear()
     return yes in (said.stdout + said.stderr).lower()
 
 
@@ -45,13 +50,17 @@ def sign_in(name: str) -> bool:
     """Run the program's own sign-in in the browser, and wait for it."""
     if signed_in(name):
         return True
-    if shutil.which(SIGN_IN[name][0]) is None:
+    program, *rest = SIGN_IN[name]
+    if not installed(program):
         return False
+    place = Place(program)
     try:
-        subprocess.run(SIGN_IN[name], env=_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=300)
+        subprocess.run(place.command(rest, drop=DROP), env=_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=300, **QUIET)
     except (OSError, subprocess.TimeoutExpired):
         return False
+    finally:
+        place.clear()
     return signed_in(name)
 
 

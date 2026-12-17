@@ -10,6 +10,9 @@ This is the contract its parts are built against. A change to a seam is made her
     rpc.py              Codex and Grok: one warm process each, spoken to in JSON-RPC
     x11.py              capture, pointer, keys, and the watch for the person's hands
     controls_linux.py   controls on the screen as numbered hints
+    win.py              the same on Windows: capture, pointer, keys, and the watch
+    controls_windows.py controls through UI Automation, under the same role names
+    place.py            where the AI programs are found, also inside WSL
 
 ## Types
 
