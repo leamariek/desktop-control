@@ -428,7 +428,7 @@ class EngineTests(unittest.TestCase):
         eng.request("open the file")
         self.assertTrue(eng.wait_idle())
         self.assertEqual(brain.sent[1][0], "open the file", "nothing ran: the same request again")
-        self.assertEqual(self.event("fail"), [{"text": engine_module.BRAIN_ERRORS["crash"]}])
+        self.assertEqual(self.event("fail"), [{"text": engine_module.BRAIN_ERRORS["crash"].format(who="Claude")}])
         self.assertEqual(eng.state, "idle")
         dump = json.dumps(eng.log.entries)
         self.assertNotIn("secret", dump)
@@ -447,7 +447,7 @@ class EngineTests(unittest.TestCase):
         brain.scripts.append([BrainError("refused", "policy text from the model")])
         eng.request("again")
         self.assertTrue(eng.wait_idle())
-        self.assertEqual(self.event("fail")[-1], {"text": engine_module.BRAIN_ERRORS["refused"]})
+        self.assertEqual(self.event("fail")[-1], {"text": engine_module.BRAIN_ERRORS["refused"].format(who="Claude")})
 
 
 SEND = Control(1, "push button", "Send", (700, 500, 40, 20), "atspi")

@@ -586,7 +586,12 @@ class Reader:
             deadline = self.clock() + 0.4
             screen = (round(frame.width * frame.scale), round(frame.height * frame.scale))
             for root in reversed(self.roots(tree, deadline, screen, active)):
-                if root[0] in self._slow:
+                if root[0] in self._slow or tree.heavy(root):
+                    # LibreOffice cannot be asked. In its document window the keys go to the document;
+                    # a dialog is a window of its own and stays unknown.
+                    top = tree.node(root)
+                    if top is not None and top.role in ("frame", "window") and tree.heavy(root):
+                        return Control(0, "document text", "", (0, 0, 0, 0), "focus-document")
                     return None
                 found = tree.matches(root, (), 8, state=FOCUSED)
                 if found is None:

@@ -1,4 +1,4 @@
-"""Supervised desktop controls for Windows and Linux."""
+"""One cursor for Claude, Codex or Grok: a drop of ink that works in your real apps."""
 
 from importlib.metadata import version
 from pathlib import Path

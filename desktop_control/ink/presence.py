@@ -59,6 +59,7 @@ class Presence:
         self.text_font, self.word_font = font(16, 480), font(14, 560)
         self.text_size, self.word_size = QFontMetricsF(self.text_font), QFontMetricsF(self.word_font)
         self.now = 0.0
+        self.wake = lambda: None      # whoever draws sleeps while nothing moves
         self.pace = 1.0      # 1.5 deliberate, 0.5 fast
 
         # the edge
@@ -129,6 +130,7 @@ class Presence:
             start += cut + 1
 
     def listen(self) -> None:
+        self.wake()
         self.open, self.result_until = True, 0.0
         self.text, self.born = "", []
         self.origin.set(0)
@@ -176,6 +178,7 @@ class Presence:
         self.size.to(1)
 
     def say(self, text: str, seconds: float = 2.4) -> None:
+        self.wake()
         self.result, self.result_until = text, self.now + seconds
 
     def _stop_room(self) -> float:
@@ -189,6 +192,7 @@ class Presence:
     def use(self, who: str) -> None:
         """Change which AI takes the next request. The names roll like a counter."""
         if who != self.who:
+            self.wake()
             self.who_before, self.who = self.who, who
             self.roll.set(0)
             self.roll.to(1)
@@ -366,6 +370,11 @@ class Presence:
             blend = 1 - math.exp(-dt / 0.018)
             self.vx += ((self.x - px) / dt - self.vx) * blend
             self.vy += ((self.y - py) / dt - self.vy) * blend
+
+    @property
+    def asleep(self) -> bool:
+        """At rest on the edge: closed, no drop, nothing said, nobody near."""
+        return self.still and not (self.open or self.alive or self.working or self.near or self.now < self.result_until)
 
     @property
     def still(self) -> bool:

@@ -52,10 +52,10 @@ NOTE_BRAIN_RETRY = "Your last reply broke off; nothing after its last performed 
 # BrainError kinds (brain.py) and what the HUD shows for each. The plan-limit
 # text Claude Code reports may replace the refused line.
 BRAIN_ERRORS = {
-    "start": "Claude Code could not start.",
-    "stall": "Claude stopped responding.",
-    "crash": "Claude Code ended unexpectedly.",
-    "refused": "Claude did not take the turn.",
+    "start": "{who} could not start.",
+    "stall": "{who} stopped responding.",
+    "crash": "{who} ended unexpectedly.",
+    "refused": "{who} did not take the turn.",
 }
 RETRY_BRAIN_ERRORS = frozenset({"stall", "crash"})
 
@@ -316,6 +316,8 @@ class Engine:
         self._job: _Job | None = None
         self._review: _Review | None = None
         self._streaming = False
+        self._glance = False
+        self._glanced: tuple[Frame, Any] | None = None
         self._last_physical = -math.inf
         self._landed: tuple[str, Control] | None = None  # window and element of the last click
         self._closed = False
@@ -362,6 +364,13 @@ class Engine:
         if redirect:
             self._quiesce(streaming)
         return generation
+
+    def glance(self) -> None:
+        """Someone is about to ask. Read the screen now: if it stays as it is, the first turn starts at once."""
+        with self._cv:
+            if self._state == "idle":
+                self._glance = True
+                self._cv.notify_all()
 
     def stop(self) -> None:
         """Rule 1: raise the generation, release everything held, interrupt the brain."""
@@ -469,9 +478,20 @@ class Engine:
     def _work(self) -> None:
         while True:
             with self._cv:
-                self._cv.wait_for(lambda: self._job is not None or self._closed)
+                self._cv.wait_for(lambda: self._job is not None or self._closed or self._glance)
                 if self._closed:
                     return
+                glance, self._glance = self._glance and self._job is None, False
+            if glance:
+                try:
+                    frame = self.body.frame()
+                    self._glanced = (frame, self.body.controls(frame))
+                except Exception as error:
+                    self.log.record("glance", type=type(error).__name__)
+                continue
+            with self._cv:
+                if self._job is None:
+                    continue
                 job, self._job = self._job, None
                 self._final = job.final
             try:
@@ -487,6 +507,12 @@ class Engine:
                     if self._current(job.generation) and self._job is None and self._state in ("running", "paused"):
                         self._set_state("idle")
                     self._cv.notify_all()
+
+    def _same(self, old: Frame, new: Frame) -> bool:
+        if (old.window, old.width, old.height, old.scale) != (new.window, new.width, new.height, new.scale):
+            return False
+        same = getattr(self.body, "same_picture", None)
+        return old.jpeg == new.jpeg or bool(same and same(old, new))
 
     def _wait_rest(self, generation: int) -> bool:
         """Rule 2: no turn starts and no approved action runs within `rest` of physical input."""
@@ -520,7 +546,11 @@ class Engine:
                 return
             turns += 1
             frame = self.body.frame()
-            hints = self.body.controls(frame)
+            glanced, self._glanced = self._glanced, None
+            if glanced and self._same(glanced[0], frame):
+                hints = glanced[1]      # not a pixel has changed since
+            else:
+                hints = self.body.controls(frame)
             controls = list(hints)
             if not self._current(generation):
                 return
@@ -577,15 +607,14 @@ class Engine:
                 continue
             message = result.note
 
-    @staticmethod
-    def _brain_reason(error: BrainError, kind: str) -> str:
+    def _brain_reason(self, error: BrainError, kind: str) -> str:
         """Plain words for the HUD. Only a plan-limit report passes through verbatim."""
         if kind == "refused":
             text = str(error)
             detail = text.split(": ", 1)[1] if ": " in text else ""
             if "limit" in detail.lower():
                 return detail
-        return BRAIN_ERRORS[kind]
+        return BRAIN_ERRORS[kind].format(who=getattr(self.brain, "name", "Claude"))
 
     def _turn(
         self, job: _Job, generation: int, message: str, frame: Frame, controls: list[Control], state: dict[str, Any]

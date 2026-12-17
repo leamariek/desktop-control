@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Desktop Control for your own Linux desktop. No root: everything lives in your home folder.
+#   ./install            install or update, and start with your session
+#   ./install --remove   take all of it away again
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+home=$data/desktop-control/app
+command=$HOME/.local/bin/desktop-control
+entry=$data/applications/desktop-control.desktop
+start=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/desktop-control.desktop
+
+if [ "${1:-}" = --remove ]; then
+  [ -x "$home/bin/python" ] && "$home/bin/python" -m desktop_control.app --quit || true
+  rm -f "$command" "$entry" "$start"
+  [ ! -f "$home/pyvenv.cfg" ] || rm -rf "$home"
+  echo "Removed. Your settings are still in ${XDG_CONFIG_HOME:-$HOME/.config}/desktop-control."
+  exit 0
+fi
+
+python=/usr/bin/python3
+missing=()
+"$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || missing+=("python3 (3.11 or newer)")
+"$python" -c 'import ensurepip' 2>/dev/null || missing+=(python3-venv)
+"$python" -c 'import dbus' 2>/dev/null || missing+=(python3-dbus)
+for library in libXtst.so.6 libgdk_pixbuf-2.0.so.0 libpulse-simple.so.0 libxcb-cursor.so.0; do
+  "$python" -c "import ctypes; ctypes.CDLL('$library')" 2>/dev/null || case $library in
+    libXtst*) missing+=(libxtst6) ;; libgdk*) missing+=(libgdk-pixbuf-2.0-0) ;;
+    libpulse*) missing+=(libpulse0) ;; *) missing+=(libxcb-cursor0) ;; esac
+done
+if [ ${#missing[@]} -gt 0 ]; then echo "Please install first: ${missing[*]}"; exit 1; fi
+
+[ -x "$home/bin/python" ] || "$python" -m venv --system-site-packages "$home"
+"$home/bin/python" -m pip install --quiet --disable-pip-version-check --upgrade "$here"
+mkdir -p "$(dirname "$command")" "$(dirname "$entry")" "$(dirname "$start")"
+ln -sf "$home/bin/desktop-control" "$command"
+printf '%s\n' "[Desktop Entry]" "Type=Application" "Name=Desktop Control" "Comment=Say it once" \
+  "Exec=\"$home/bin/desktop-control\"" "Terminal=false" "Categories=Utility;" > "$entry"
+cp "$entry" "$start"
+if [ "${XDG_SESSION_TYPE:-}" = x11 ] && [ -n "${DISPLAY:-}" ]; then
+  "$home/bin/python" -m desktop_control.app --quit
+  nohup "$home/bin/desktop-control" >/dev/null 2>&1 &
+  echo "Ready: press Ctrl+Space."
+else
+  echo "Installed. It works in an X11 session: choose one when you sign in, then press Ctrl+Space."
+fi

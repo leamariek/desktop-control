@@ -1,6 +1,6 @@
 """Desktop Control: the ink and the engine in one process.
 
-    python -m desktop_control.app
+    python -m desktop_control.app [Claude|Codex|Grok]
 
 Two threads matter. Qt draws the ink and hears the person. The engine runs the AI and acts. The
 engine never touches the ink directly: it posts a `Reach` and waits until the drop has arrived, so
@@ -8,26 +8,31 @@ what you see is what happens, in that order. Stop and takeover cut every wait sh
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import signal
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, Qt, Signal
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 from Xlib import XK, X, display
 
-from .core.brain import SYSTEM_PROMPT, ClaudeBrain
+from . import minds
+from .core.brain import SYSTEM_PROMPT
 from .core.engine import Engine
 from .core.model import Action, Alive
 from .core.x11 import X11Body, XError, _Stopped, scroll_buttons, to_screen
 from .ink.motion import smooth
 from .ink.presence import Presence
-from .ink.settings import Settings, load
+from .ink.settings import Settings, load, save
 from .ink.sound import Voice
 from .ink.surface import Hands, Sheet
 
@@ -42,6 +47,8 @@ You are seen as a drop of ink that points, writes and draws. The user watches yo
 - review takes the effect in two to five words, such as: Send to Mara. Write it and then, on the
   next line, the action itself. The user answers it on screen: never use ask for a confirmation.
 - Put nothing in say that the user can already see.
+- Every word you show is plain: the fact and its number, the way a colleague would jot it
+  down. No I, no enthusiasm, no filler.
 """
 POINTER = ("click", "double", "right", "move", "scroll", "drag")
 
@@ -63,6 +70,7 @@ class InkBody(X11Body):
     def __init__(self, name: str, app: "App", ratio: float) -> None:
         super().__init__(name)
         self.app, self.ratio = app, ratio
+        self.lately: tuple = ()      # where the ink lay in the last two pictures
         self.below = display.Display(name)
         self.below.xfixes_query_version()
 
@@ -72,12 +80,26 @@ class InkBody(X11Body):
         before = self.app.covered
         rgb, width, height, scale, window = super().capture()
         rects = [*before, *self.app.covered]
+        self.lately = (*self.lately[-1:], (scale, rects))
         if rects:
             image = np.frombuffer(rgb, np.uint8).reshape(height, width, 3).copy()
             for rect in rects:
                 self._uncover(image, rect, scale)
             rgb = image.tobytes()
         return rgb, width, height, scale, window
+
+    def same_picture(self, old, new) -> bool:
+        """Whether the last two pictures agree everywhere the ink did not lie."""
+        a, b = (QImage.fromData(f.jpeg).convertToFormat(QImage.Format.Format_RGB888) for f in (old, new))
+        if a.size() != b.size() or a.isNull():
+            return False
+        rows = [np.frombuffer(i.constBits(), np.uint8).reshape(i.height(), i.bytesPerLine())[:, :i.width() * 3].astype(np.int16)
+                for i in (a, b)]
+        changed = (np.abs(rows[0] - rows[1]) > 24).reshape(a.height(), a.width(), 3).any(axis=2)
+        for scale, rects in self.lately:
+            for x0, y0, x1, y1 in rects:
+                changed[max(0, int(y0 / scale) - 8):int(y1 / scale) + 9, max(0, int(x0 / scale) - 8):int(x1 / scale) + 9] = False
+        return not changed.any()
 
     def _uncover(self, image: np.ndarray, rect: tuple[int, int, int, int], scale: float) -> None:
         """Paint back what the windows below hold where the ink lies. A compositor keeps their pixels."""
@@ -246,6 +268,7 @@ class App(QObject):
     writing = Signal(bool)
     told = Signal(str, dict)
     touched = Signal()
+    found = Signal(str, bool)      # an AI, and whether it is signed in here
     caret = Signal(float, float)
 
     def __init__(self, qt: QApplication, dark: bool) -> None:
@@ -265,8 +288,13 @@ class App(QObject):
         self.sheet = Sheet(self.ink, self.ratio, self.tick)
         self.own.add(int(self.sheet.winId()))
         self.body = InkBody(os.environ["DISPLAY"], self, self.ratio)
-        self.engine = Engine(ClaudeBrain(system_prompt=MANNERS), self.body, on_event=lambda kind, data: self.told.emit(kind, data))
-        self.adopt(load())
+        self.minds = minds.Minds(MANNERS)
+        self.ear = None
+        self.hearing = False
+        self.untouched = False       # nothing has been shown or done for this request yet
+        self.engine = Engine(self.minds, self.body, on_event=lambda kind, data: self.told.emit(kind, data))
+        first = {"brain": sys.argv[1]} if sys.argv[1:] and sys.argv[1] in minds.NAMES else {}
+        self.adopt(load() | first)
         self.going: Reach | None = None
         self.state = "idle"
         self.quiet = 0.0             # since the drop last had something to do
@@ -291,6 +319,8 @@ class App(QObject):
         self.told.connect(self.on_told)
         self.touched.connect(self.on_touch)
         self.caret.connect(self.on_caret)
+        self.found.connect(self.on_found)
+        self.look_for()
         self.engine.start()
         self.body.on_physical_input(self.touched.emit)
 
@@ -302,16 +332,72 @@ class App(QObject):
         self.ink.pace = 1.5 - settings["speed"]
         self.hurry = 0.3 * self.ink.pace
         self.voice.on = settings["sound"]
+        self.minds.instructions = settings["instructions"]
+        self.minds.use(settings["brain"])
+        for name in settings["connected"]:
+            self.minds.ready(name)
+        self.open_ear()
+
+    def look_for(self) -> None:
+        for name in minds.NAMES:
+            threading.Thread(target=lambda n=name: self.found.emit(n, minds.signed_in(n)), daemon=True).start()
+
+    def on_found(self, name: str, here: bool) -> None:
+        """Whoever is signed in on this computer is connected, without a visit to Settings."""
+        names = [n for n in minds.NAMES if (here if n == name else n in self.kept["connected"])]
+        if names != self.kept["connected"]:
+            self.adopt(self.kept | {"connected": names})
+            save(load() | {"connected": names})
+
+    def open_ear(self) -> None:
+        """Codex listens, whoever works. Without it, or without its parts, there is the keyboard."""
+        if self.ear is None and self.kept["listen"] and "Codex" in self.kept["connected"]:
+            try:
+                import aiortc  # noqa: F401
+
+                from .ear import Ear
+            except ImportError:
+                return
+            self.ear = Ear()
+            self.ear.words.connect(self.on_words)
+            self.ear.level.connect(lambda v: self.ink.loudness.to(v if self.hearing else 0.0))
+            self.ear.finished.connect(lambda _: self.hearing and self.submit())
+            self.ear.late.connect(self.on_late)
+            self.ear.failed.connect(lambda _: self.hush())
+
+    def on_words(self, words: str) -> None:
+        if self.hearing:
+            self.ink.hear(words, minds.NAMES)
+            self.minds.use(self.ink.who)      # named first, so ready by the end of the sentence
+
+    def on_late(self, words: str) -> None:
+        """The sentence had one more word. Ask again with all of it, as long as nothing was done yet."""
+        if self.state == "running" and self.untouched and not self.ink.open:
+            first, _, rest = words.partition(" ")
+            self.engine.request(rest if first.rstrip(",.:") in minds.NAMES else words)
+
+    def hush(self) -> None:
+        """The microphone closes, and the keyboard takes over."""
+        if self.hearing:
+            self.hearing = False
+            self.ear.rest()
+            self.ink.loudness.to(0)
+            self.ink.caret_on = True
 
     def summon(self) -> None:
         if self.ink.open:
             return self.dismiss()
         self.ink.listen()
-        self.ink.caret_on = True
+        self.engine.glance()
+        self.hearing = self.ear is not None and self.kept["listen"]
+        self.ink.caret_on = not self.hearing
+        if self.hearing:
+            self.ear.listen()
         self.voice.play("open")
         self.sheet.take_keys(True)
 
     def dismiss(self) -> None:
+        self.hush()
         self.ink.close()
         self.sheet.take_keys(False)
 
@@ -327,13 +413,18 @@ class App(QObject):
             names = self.kept["connected"]
             ink.use(names[(names.index(ink.who) + 1) % len(names)] if ink.who in names else names[0])
         elif key == Qt.Key.Key_Backspace:
+            self.hush()
             ink.set_text(ink.text[:-1])
         elif text and text.isprintable():
+            if self.hearing:
+                self.hush()
+                ink.set_text("")      # half a heard sentence is not a draft
             ink.set_text(ink.text + text)
 
     def submit(self) -> None:
         ink = self.ink
-        ink.hear(ink.text, tuple(self.kept["connected"]))
+        self.hush()
+        ink.hear(ink.text, minds.NAMES)
         words = ink.text.strip()
         if not words:
             return
@@ -341,20 +432,26 @@ class App(QObject):
             self.dismiss()
             return self.open_settings()
         self.sheet.take_keys(False)
-        if ink.who != "Claude":
+        if ink.who not in self.kept["connected"]:
+            who = ink.who
             self.dismiss()
-            return ink.say(f"{ink.who} comes next")
+            ink.use(self.kept["brain"])
+            self.open_settings(2)
+            return ink.say(f"Connect {who} first")
+        self.minds.use(ink.who)
         self.voice.play("fall")
         ink.drop_note()
         self.leaving = None
         ink.release()
+        self.untouched = True
         self.engine.request(words)
 
-    def open_settings(self) -> None:
+    def open_settings(self, pane: int = 0) -> None:
         if self.settings is None:
             self.settings = Settings(self.dark)
             self.settings.changed.connect(self.adopt)
             self.settings.closed.connect(lambda: setattr(self, "settings", None))
+            self.settings.show_pane(pane)
         self.settings.present()
 
     def key(self, symbol: int) -> None:
@@ -414,6 +511,7 @@ class App(QObject):
             reach.done.set()
             return
         ink = self.ink
+        self.untouched = False
         self.going = reach
         self.quiet = 0.0
         self.waiting_note, self.note_until = None, 0.0
@@ -473,6 +571,8 @@ class App(QObject):
         if os.environ.get("INK_LOG"):
             print("told", kind, data.get("state") or data.get("reason") or "", flush=True)
         ink, args = self.ink, data.get("args", ())
+        if kind != "state":
+            self.untouched = False
         if kind == "state":
             before, self.state = self.state, data["state"]
             if self.state == "paused":
@@ -626,13 +726,64 @@ class App(QObject):
 
     def close(self) -> None:
         self.engine.close()
+        if self.ear is not None:
+            self.ear.close()
         self.body.close()
         if path := os.environ.get("INK_LOG"):      # kinds, codes and times only
             with open(path, "w", encoding="utf-8") as out:
                 json.dump(self.engine.log.entries, out)
 
 
+def alone(leave: bool = False):
+    """One ink per screen. The lock, or None while another one holds it; `leave` asks that one to go."""
+    screen = "".join(c for c in os.environ.get("DISPLAY", "") if c.isalnum())
+    path = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / f"desktop-control-{os.getuid()}-{screen}"
+    lock = open(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "r+")
+    for _ in range(100):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if not leave:
+                return None
+            lock.seek(0)
+            if (pid := lock.read().strip()).isdigit():
+                os.kill(int(pid), signal.SIGTERM)
+            time.sleep(0.1)
+            continue
+        lock.seek(0)
+        lock.truncate()
+        lock.write(str(os.getpid()))
+        lock.flush()
+        return lock
+    return None
+
+
+def tell_applications() -> None:
+    """Ask applications to say what their controls are called, as a screen reader would."""
+    try:
+        import dbus
+        dbus.SessionBus().get_object("org.a11y.Bus", "/org/a11y/bus").Set(
+            "org.a11y.Status", "IsEnabled", True, dbus_interface="org.freedesktop.DBus.Properties", timeout=2)
+    except Exception:
+        pass      # then the picture has to do
+
+
 def main() -> int:
+    if "--quit" in sys.argv:
+        alone(leave=True)
+        return 0
+    if not os.environ.get("DISPLAY"):
+        print("Desktop Control needs an X11 session.", file=sys.stderr)
+        return 1
+    if os.environ.get("XDG_SESSION_TYPE") == "wayland":
+        print("This is a Wayland session, where Desktop Control cannot see or click yet. Choose X11 when you sign in.", file=sys.stderr)
+        return 1
+    os.environ["QT_QPA_PLATFORM"] = "xcb"
+    lock = alone()
+    if lock is None:
+        print("Desktop Control is already running: press Ctrl+Space.", file=sys.stderr)
+        return 0
+    tell_applications()
     qt = QApplication(sys.argv[:1])
     qt.setQuitOnLastWindowClosed(False)
     dark = qt.styleHints().colorScheme() == Qt.ColorScheme.Dark or os.environ.get("INK_DARK") == "1"

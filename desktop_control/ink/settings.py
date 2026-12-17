@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
+from .. import minds
 from .motion import Spring, smooth
 from .presence import font, mix
 
@@ -34,9 +36,15 @@ def load() -> dict:
         return dict(DEFAULTS)
 
 
+def save(value: dict) -> None:
+    FILE.parent.mkdir(parents=True, exist_ok=True)
+    FILE.write_text(json.dumps(value, ensure_ascii=False, indent=1), "utf-8")
+
+
 class Settings(QWidget):
     changed = Signal(dict)
     closed = Signal()
+    signed = Signal(str, bool)
 
     def __init__(self, dark: bool) -> None:
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
@@ -78,6 +86,7 @@ class Settings(QWidget):
         self.note.setGeometry(g.adjusted(10, 8, -10, 0).toRect().x(), int(g.y()) + 8, int(g.width()) - 20, int(g.height()) - 16)
         self.note.hide()
         self.note.textChanged.connect(lambda: self._keep("instructions", self.note.toPlainText()))
+        self.signed.connect(self.on_signed)
         self.clock = QTimer(self, timerType=Qt.TimerType.PreciseTimer)
         self.clock.timeout.connect(self._frame)
 
@@ -99,8 +108,7 @@ class Settings(QWidget):
 
     def _keep(self, key: str, value) -> None:
         self.value[key] = value
-        FILE.parent.mkdir(parents=True, exist_ok=True)
-        FILE.write_text(json.dumps(self.value, ensure_ascii=False, indent=1), "utf-8")
+        save(self.value)
         self.changed.emit(self.value)
 
     def _frame(self) -> None:
@@ -179,10 +187,25 @@ class Settings(QWidget):
             spring.to(float(other == name))
 
     def connect_to(self, name: str) -> None:
-        """Mark a subscription as connected. Starting the program's own sign-in belongs here."""
-        self._keep("connected", [*self.value["connected"], name])
+        """The program's own sign-in, in the browser. The button fills a little, and to the top once it is done."""
+        if self.fill[name].target:
+            return
         self.fill[name].set(0.0)
-        self.fill[name].to(1)
+        self.fill[name].to(0.3)
+
+        def wait() -> None:
+            done = minds.sign_in(name)
+            try:
+                self.signed.emit(name, done)
+            except RuntimeError:
+                pass      # the window is gone; the next start finds the sign-in by itself
+        threading.Thread(target=wait, daemon=True).start()
+
+    def on_signed(self, name: str, done: bool) -> None:
+        if done and name not in self.value["connected"]:
+            self._keep("connected", [*self.value["connected"], name])
+        self.fill[name].to(float(done))
+        self.clock.start(16)
 
     def show_pane(self, i: int) -> None:
         self.pane = i

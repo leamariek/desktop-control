@@ -56,7 +56,7 @@ CONTAINER_ROLES = frozenset(
 
 # Focusing a text area has no effect of its own, so it needs no name. What is typed
 # there, and the keys that commit it, are judged on their own.
-TEXT_ROLES = frozenset({"text", "entry", "text box", "document text", "paragraph"})
+TEXT_ROLES = frozenset({"text", "text area", "entry", "text box", "document text", "paragraph"})
 # Elements an application reports by name that only show or hold content.
 STATIC_ROLES = frozenset(
     {"label", "static", "heading", "paragraph", "section", "panel", "filler", "scroll pane", "split pane",
@@ -350,7 +350,9 @@ class Guard:
                 continue
             surface = next((s for s in surfaces if _inside(s[0], x, y)), None)
             offers = surface is not None or any(map(effect, controls))
-            if not seen and not offers and context.known and context.inside_active(x, y):
+            # An application that only names the window at this point has said nothing about the target.
+            nothing = all(c.source == "probe-static" and c.role.strip().lower() in ("frame", "window") for c in seen)
+            if nothing and not offers and context.known and context.inside_active(x, y):
                 continue  # everything in this window is known, and none of it is consequential
             return Verdict("review", f"effect-{surface[1]}" if surface else "unidentified-target")
         return Verdict("allow", "ok")
@@ -381,6 +383,8 @@ class Guard:
             if target is not None or offered or not context.known:
                 return Verdict("review", "unidentified-target")
             return Verdict("allow", "ok")
+        if target is not None and target.source == "focus-document":
+            return Verdict("allow", "ok")  # an office document outside any dialog: Enter edits it or takes a value over
         if role in ITEM_ROLES:
             return Verdict("allow", "ok")  # opens or confirms the item, which has no effect
         if offered & COMMIT_EFFECTS or not context.known:

@@ -11,22 +11,18 @@ license = "MIT"
 license-files = ["LICENSE", "desktop_control/ink/fonts/OFL.txt"]
 keywords = ["ai-agent", "computer-use", "claude", "codex", "grok", "linux", "desktop-automation"]
 requires-python = ">=3.11"
-dependencies = ["PyQt5>=5.15.10,<5.16"]
-
-[project.optional-dependencies]
-voice = ["faster-whisper>=1.1,<2"]
-ink = ["PySide6-Essentials>=6.10", "numpy>=2", "python-xlib>=0.33"]
+dependencies = ["PySide6-Essentials>=6.10", "numpy>=2", "python-xlib>=0.33", "aiortc>=1.14,<2"]
 
 [project.urls]
 Homepage = "https://github.com/leamariek/desktop-control"
 Issues = "https://github.com/leamariek/desktop-control/issues"
 
 [project.gui-scripts]
-desktop-control = "desktop_control.__main__:main"
+desktop-control = "desktop_control.app:main"
 
 [tool.setuptools]
 packages = ["desktop_control", "desktop_control.core", "desktop_control.ink"]
 
 [tool.setuptools.package-data]
-desktop_control = ["access_windows.ps1", "ocr_windows.ps1", "commit.txt"]
+desktop_control = ["commit.txt"]
 "desktop_control.ink" = ["fonts/*"]

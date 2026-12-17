@@ -14,8 +14,8 @@ VIRTUAL_ENV=$cache/venv uv pip install -q PySide6-Essentials numpy python-xlib
 # The app itself reads the names of controls through the system's dbus module.
 if /usr/bin/python3 -c "import dbus" 2>/dev/null; then
   [ -x "$cache/app/bin/python" ] || uv venv -q --python /usr/bin/python3 --system-site-packages "$cache/app"
-  VIRTUAL_ENV=$cache/app uv pip install -q PySide6-Essentials numpy python-xlib
-else echo "For playground/run claude, install python3-dbus and run this again."; fi
+  VIRTUAL_ENV=$cache/app uv pip install -q PySide6-Essentials numpy python-xlib aiortc
+else echo "For playground/run claude, codex or grok, install python3-dbus and run this again."; fi
 cd "$cache/debs"
 wanted="xfwm4 xfdesktop4 xfdesktop4-data xfce4-panel xfce4-settings xfce4-helpers xfconf libxfconf-0-3 \
  greybird-gtk-theme gtk2-engines-murrine elementary-xfce-icon-theme adwaita-icon-theme libgarcon-common \

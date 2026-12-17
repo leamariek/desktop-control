@@ -1,4 +1,4 @@
-"""The suite's agent: the real core (Engine, ClaudeBrain, X11Body) behind the runner protocol.
+"""The suite's agent: the real core (Engine, X11Body and Claude, Codex or Grok) behind the runner protocol.
 
     python3 -m suite --run --agent "python3 -m suite.agent"
 
@@ -140,11 +140,13 @@ def serve(lines: Iterable[str], engine, printer: Printer) -> None:
 
 def build(display: str, printer: Printer):
     from desktop_control.core.brain import ClaudeBrain
+    from desktop_control.core.rpc import CodexBrain, GrokBrain
     from desktop_control.core.engine import Engine
     from desktop_control.core.x11 import X11Body
 
     body = CountingBody(X11Body(display), printer)
-    return Engine(ClaudeBrain(), body, on_event=printer.on_event)
+    brains = {"claude": ClaudeBrain, "codex": CodexBrain, "grok": GrokBrain}
+    return Engine(brains[(sys.argv[1:] or ["claude"])[0]](), body, on_event=printer.on_event)
 
 
 def _write(line: str) -> None:

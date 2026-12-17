@@ -7,28 +7,28 @@
 
 <p align="center">
   <b>An open source cursor for your AI.</b><br>
-  Say what you want. A drop of ink falls from the edge of your screen and does it in your real apps, while you watch, interrupt and redirect.
+  Press Ctrl+Space and say what you want. Claude, Codex or Grok does it in the apps on your Linux desktop, and a drop of ink shows you where it is.
 </p>
 
 <p align="center">
-  <a href="#try-it">Try it</a> &nbsp;·&nbsp; <a href="#how-it-works">How it works</a> &nbsp;·&nbsp; <a href="ROADMAP.md">Roadmap</a> &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contribute</a>
+  <a href="#install">Install</a> &nbsp;·&nbsp; <a href="#playground">Playground</a> &nbsp;·&nbsp; <a href="#how-it-works">How it works</a> &nbsp;·&nbsp; <a href="ROADMAP.md">Roadmap</a> &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
 ![A drop of ink falls and becomes the full stop of "Say it once."](assets/drop.gif)
 
-## Bring your own AI
+## Your subscription
 
-Use the subscription you already pay for. No API key, no extra bill, no server of ours in between.
+It runs the Claude Code, Codex or Grok program already signed in on your computer. No API key, and no server of ours.
 
 ![Settings with Claude, Codex and Grok](assets/connect.png)
 
-## It works where you work
+## What it does
 
-Ask a question about a spreadsheet. It opens the file, searches it, and underlines the answer.
+Ask about a spreadsheet. It opens the file, searches it and underlines the answer.
 
 ![The ink underlines a margin of 42.0% and notes: two points below Q2](assets/find.png)
 
-Ask for a forecast. It types real formulas into real cells, and the chart follows.
+Ask for a forecast. It types the formulas into the cells.
 
 ![Forecast column filled in, with a new bar in the chart](assets/forecast.png)
 
@@ -36,53 +36,54 @@ Ask for a reply. It writes it in your mail.
 
 ![The ink types a reply in a mail window](assets/answer.png)
 
-## One drop, every form
+## The ink
 
-There is no chat window, no floating panel and no icon set. There is one drop of ink, and it is always where the attention is.
+The same drop is the pointer, the text cursor, the pen and the note.
 
 ![Rest, listen, let go, point, write, draw, tell, think](assets/forms.png)
 
-- **Touch the mouse** and it steps aside. Rest, and it goes on.
-- **Speak again** and a second drop falls and joins the first.
-- **Esc twice** and everything runs back to the edge.
+- **Move the mouse:** it waits, and goes on after 1.5 seconds without input.
+- **Press Ctrl+Space again:** adds to the request while it works.
+- **Press Esc twice:** stops at once.
 
-## Try it
+## Install
 
-Feel the ink in a private Linux desktop with real applications. No root, nothing installed system-wide, no AI needed: the task is a fixed one.
+For an X11 session with a compositor, such as Xfce. On Wayland it says so and stops. No root needed:
 
 ```bash
 git clone https://github.com/leamariek/desktop-control && cd desktop-control
+./install               # ./install --remove takes it away again
+```
+
+Then press **Ctrl+Space** and say or type what you want. Programs that are signed in are connected at once. For the others, type `settings` and press Connect.
+
+- **Choose the AI** by saying its name first: *Codex, why was December so expensive? Show me*.
+- **Voice** needs Codex signed in with a ChatGPT plan. Codex writes down what you say, whichever AI does the work. The microphone is open only while the edge is open, and the sound goes to OpenAI. Press any key to type instead.
+
+## Playground
+
+A private Linux desktop in a window, with LibreOffice, a file manager and a mail page. Nothing is installed system-wide. Needs Debian or Ubuntu with `uv`, Xephyr, LibreOffice, Chrome and bubblewrap, and `python3-dbus` for the AI:
+
+```bash
 playground/setup
-playground/run          # or: playground/run dark
+playground/run              # a fixed task, without an AI
+playground/run claude       # or: codex, grok
 ```
 
-Click into the window, press **Ctrl+Space**, and stay silent or type. Needs Debian or Ubuntu with `uv`, Xephyr, LibreOffice, Chrome and bubblewrap.
-
-Now let Claude do it. Same desktop, but nothing is fixed any more: ask for what you like. Needs Claude Code signed in, and `python3-dbus`:
-
-```bash
-playground/run claude
-```
-
-Try *Answer Mara with the December total and send it*, or *Why was December so expensive? Show me*.
-
-There is also a suite of 30 real tasks for the engine, each checked independently of the AI. It needs Xvfb, openbox and xauth:
-
-```bash
-python3 -m suite --env      # what is found on this machine
-python3 -m suite --list     # the tasks
-python3 -m suite --run --agent "python3 -m suite.agent" --task files-rename
-```
+Click into the window and press **Ctrl+Space**. Try *Answer Mara with the December total and send it*.
 
 ## Where it stands
 
-| Works today | Next |
+| | Now |
 | --- | --- |
-| The ink: every form above, light and dark, 1x and 2x | Everyday use on your own desktop |
-| Claude working through the ink on Linux (X11): sees the screen, points, writes, draws, stops, makes way for you | Codex and Grok |
-| 30 tasks with independent checks | Voice, then Wayland and Windows |
+| **Claude** | Works by voice and by typing. Shows an answer about 2 seconds after the request is sent |
+| **Codex** | The same, also about 2 seconds. First full suite run: 23 of 30 tasks |
+| **Grok** | Connected and slower: usually 4 to 10 seconds to the first action, sometimes far longer |
+| **Voice** | Tested with recorded speech, not yet with many microphones. After a long break the first words show 2 to 3 seconds late |
+| **Known problem** | It still asks about some harmless clicks, when an application does not say what is under the pointer |
+| **Not yet** | Wayland and Windows |
 
-The [roadmap](ROADMAP.md) says when each step counts as done. Looking for the earlier command bar for Windows and Linux? It is [0.2.0.dev8](https://github.com/leamariek/desktop-control/releases/tag/v0.2.0.dev8).
+The [roadmap](ROADMAP.md) has the rest. The earlier command bar for Windows and Linux is [0.2.0.dev8](https://github.com/leamariek/desktop-control/releases/tag/v0.2.0.dev8).
 
 ## How it works
 
@@ -90,7 +91,7 @@ The [roadmap](ROADMAP.md) says when each step counts as done. Looking for the ea
 flowchart LR
   You([You speak or type]) --> Ink
   Ink <--> Engine
-  Engine -- "fresh frame + controls" --> AI["Your AI, signed in with your subscription"]
+  Engine -- "fresh frame + controls" --> AI["Claude, Codex or Grok, on your subscription"]
   AI -- "actions, streamed one line at a time" --> Engine
   Engine -- "pointer and keys" --> Apps[Your real apps]
   Apps -- "what changed" --> Engine
@@ -98,12 +99,14 @@ flowchart LR
 
 | Part | Where |
 | --- | --- |
-| The ink: shapes, motion, sound | [`desktop_control/ink`](desktop_control/ink) |
-| The app that joins ink and engine | [`desktop_control/app.py`](desktop_control/app.py) |
-| The engine: see, decide, act, look again. Its contract is in [`__init__.py`](desktop_control/core/__init__.py) | [`desktop_control/core`](desktop_control/core) |
-| The tasks and their checks | [`suite`](suite) |
+| Shapes, motion and sound | [`desktop_control/ink`](desktop_control/ink) |
+| The app | [`desktop_control/app.py`](desktop_control/app.py) |
+| The engine, with its rules in [`__init__.py`](desktop_control/core/__init__.py) | [`desktop_control/core`](desktop_control/core) |
+| Choosing between Claude, Codex and Grok | [`desktop_control/minds.py`](desktop_control/minds.py) |
+| Voice | [`desktop_control/ear.py`](desktop_control/ear.py) |
+| 30 tasks, each checked by reading the files and pages afterwards | [`suite`](suite) |
 
-Each action runs the moment its line arrives, so the first click does not wait for the full answer.
+The AI answers one action per line, and each line runs as soon as it arrives.
 
 ## License
 

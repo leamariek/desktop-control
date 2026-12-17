@@ -46,6 +46,12 @@ class Sheet(QWidget):
         self.clock = QTimer(self, timerType=Qt.TimerType.PreciseTimer)
         self.clock.timeout.connect(self._frame)
         self.clock.start(16)
+        presence.wake = self.wake
+
+    def wake(self) -> None:
+        if self.clock.interval() > 16:
+            self.last = time.perf_counter()
+            self.clock.start(16)
 
     def _frame(self) -> None:
         now = time.perf_counter()
@@ -54,6 +60,8 @@ class Sheet(QWidget):
         p = self.presence
         if p.still and self.painted.isEmpty() is False and getattr(self, "_drawn_still", False):
             self._input()
+            if p.asleep:
+                self.clock.setInterval(1000)      # nothing to draw until someone calls
             return
         self._drawn_still = p.still
         images, region = [], QRegion()
@@ -108,12 +116,14 @@ class Sheet(QWidget):
         self.clicked.emit(event.position().x(), event.position().y())
 
     def mouseMoveEvent(self, event) -> None:
+        self.wake()
         self.presence.near = self.presence.edge_rect().contains(event.position())
         for i, r in enumerate(self.presence.answer_rects()):
             if r.contains(event.position()):
                 self.presence.over = i
 
     def leaveEvent(self, event) -> None:
+        self.wake()
         self.presence.near = False
 
     def take_keys(self, on: bool) -> None:

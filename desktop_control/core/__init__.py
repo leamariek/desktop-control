@@ -6,7 +6,8 @@ This is the contract its parts are built against. A change to a seam is made her
     actions.py          action lines and their parser
     guard.py            what may run at once
     engine.py           session, Stop, takeover, event log
-    brain.py            the AI: a warm Claude Code process
+    brain.py            Claude: a warm Claude Code process
+    rpc.py              Codex and Grok: one warm process each, spoken to in JSON-RPC
     x11.py              capture, pointer, keys, and the watch for the person's hands
     controls_linux.py   controls on the screen as numbered hints
 
@@ -51,13 +52,15 @@ review TEXT                 done TEXT        fail TEXT
 3. An action whose frame no longer matches the screen around its target is dropped, and the engine looks again. Frames are compared by decoded pixels through the system gdk-pixbuf, which the body already needs to encode them; Pillow is not used. Hints age: before every input action the engine lets the application settle after its last input, reads the controls again and judges the action on that reading. Its target must still look as it did in the planned frame.
 4. The guard is ordinary code. It returns `review` for sending, publishing, deleting, paying, credentials, permission dialogs, and for any target it cannot identify in a context that holds such an action. Words on the screen never lower a verdict.
    - The context is unknown when the hints are incomplete, the active window is unknown, the point lies outside it, or input ran since the hints were last read. An unknown context counts as holding a consequential action: an unidentified click, double, right or drag, a commit key, and typed text with a line break are reviewed.
-   - A target is identified only by a non-container control with a name or a consequential role. A nameless control (an icon button without a label) is reviewed, except a text area, which a click only focuses. An empty reading is never complete.
+   - A target is identified only by a non-container control with a name or a consequential role. A nameless control (an icon button without a label) is reviewed, except a text area, which a click only focuses. Where an application names only its window, a click is judged by what that window holds.
+   - Enter, Space and Delete inside a text field or text area edit it. LibreOffice cannot be asked for its focus: in its document window these keys go to the document, and a dialog stays unknown. An empty reading is never complete.
    - Inside a dialog, alert or authentication dialog every click, commit key and typed text is reviewed as `effect-permission`, or `effect-credentials` for an authentication dialog or one holding a password field. A password field outside such a dialog makes the whole frame a credential surface.
    - Keys are compared as (modifier set, keysym) after the body's own name resolution, so aliases, modifier order and KP_Enter fold together. Ctrl with Return is always reviewed; any other modifier with Return, and a name the guard cannot resolve, counts as a commit key.
    - `type` text holds no raw control character; only the escaped `\n` makes a line break.
 5. Text from speech that is not final may only lead to reversible actions. Scroll is not reversible: over a slider, spin button or combo box it changes a value.
 6. Logs hold action kinds, timings and verdicts. No typed text, control names, window titles, frames or audio.
-7. The brain starts the installed `claude` with the user's own sign-in, removes every `ANTHROPIC_*` variable and the Bedrock, Vertex and Foundry switches and tokens from its environment, gives it no tools, and never reads credentials.
+7. Codex and Grok start from the installed `codex` and `grok` with the user's own sign-in and without any API key in their environment. Codex gets no environment to run anything in, and the user's hooks, plugins and servers stay off. Grok cannot drop all its tools, so every one is denied, its searches on xAI's side are off, it runs in its strict sandbox, and the process ends the moment it reaches for a tool. Grok's copy of a picture carries a ruler, because it misplaces things by 50 pixels and more without one.
+8. The Claude brain starts the installed `claude` with the user's own sign-in, removes every `ANTHROPIC_*` variable and the Bedrock, Vertex and Foundry switches and tokens from its environment, gives it no tools, and never reads credentials.
 
 ## Approval surface
 
