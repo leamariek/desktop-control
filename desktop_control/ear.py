@@ -229,7 +229,7 @@ class Ear(QObject):
                 now, loud = time.monotonic(), float(np.sqrt(np.mean((data / 32768.0) ** 2)))
                 levels.append(loud)
                 self.bar = max(LOUD, 2.5 * sorted(levels)[len(levels) // 5]) if len(levels) > 25 else LOUD
-                self.spoke = self.spoke or loud > self.bar
+                self.spoke = self.spoke or len(levels) > 25 and loud > self.bar      # first it has to know the room
                 self.level.emit(min(1.0, loud * 9))
                 if self.text != before:
                     before, changed = self.text, now
