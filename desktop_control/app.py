@@ -37,6 +37,15 @@ else:
     from . import linux as system
 
 REST = 1.5
+# A spoken answer to a question counts only when it is nothing but one of these.
+YES = frozenset({"yes", "yeah", "yep", "yes please", "yes send it", "send", "send it", "go ahead", "do it", "ok", "okay",
+                 "sure", "ja", "ja bitte", "senden", "abschicken", "mach das"})
+NO = frozenset({"no", "nope", "no thanks", "not yet", "dont", "do not", "dont send", "dont send it", "do not send it",
+                "stop", "cancel", "wait", "nein", "noch nicht", "nicht", "nicht senden", "abbrechen", "halt", "stopp"})
+# One of these anywhere in it means no: "yes, no, wait". Declining by mistake costs nothing. German "nein" is
+# heard as "nine".
+REFUSING = frozenset({"no", "nope", "not", "dont", "stop", "cancel", "wait", "nein", "nine", "nicht", "halt", "stopp", "abbrechen"})
+ANSWER = 10.0      # seconds it listens for one
 UNUSED = 12.0      # seconds the edge listens without hearing a word
 # How the AI shows itself here. The grammar and the rules are the engine's.
 MANNERS = SYSTEM_PROMPT + """
@@ -203,6 +212,9 @@ class App(QObject):
         self.body = InkBody(self, self.ratio)
         self.minds = minds.Minds(MANNERS)
         self.opened = 0.0
+        self.spoken = False          # the request came by voice, so a question may be answered by voice
+        self.answering = False
+        self.answer_until = self.yes_at = self.other_at = 0.0
         self.ear = None
         self.hearing = False
         self.deaf_until = 0.0        # listening failed: the keyboard until then
@@ -299,11 +311,39 @@ class App(QObject):
             self.ear.failed.connect(self.on_deaf)
 
     def on_words(self, words: str) -> None:
+        if self.answering:
+            return self.judge(words)
         if self.hearing:
             self.ink.hear(words, minds.NAMES)
             self.minds.use(self.ink.who)      # named first, so ready by the end of the sentence
 
+    def judge(self, words: str) -> None:
+        """No ends it at once. Yes waits a moment, in case the sentence goes on: "yes ... no, wait"."""
+        said = " ".join("".join(c for c in words.lower() if c.isalpha() or c.isspace()).split())
+        self.yes_at = self.other_at = 0.0
+        if time.monotonic() < self.answer_until - ANSWER + 0.8:
+            self.other_at = time.monotonic() + 0.3      # too soon to be an answer: a late word of the request
+            return
+        if said in NO or REFUSING & set(said.split()):
+            self.answer(False)
+        elif said in YES:
+            self.yes_at = time.monotonic() + 0.5
+        elif said:
+            self.other_at = time.monotonic() + 1.2      # something else: once it is over, listen afresh
+
+    def listen_for_answer(self) -> None:
+        if self.spoken and self.ear is not None and self.kept["listen"] and time.monotonic() >= self.deaf_until:
+            self.answering, self.answer_until, self.yes_at, self.other_at = True, time.monotonic() + ANSWER, 0.0, 0.0
+            self.ear.listen()
+
+    def quiet_answer(self) -> None:
+        if self.answering:
+            self.answering = False
+            self.ear.rest()
+
     def on_sentence(self, words: str) -> None:
+        if self.answering:
+            return self.ear.listen() if not self.yes_at else None
         if self.hearing:
             self.submit() if words.strip() else self.by_hand()
 
@@ -325,6 +365,7 @@ class App(QObject):
     def on_deaf(self, reason: str) -> None:
         """Listening failed. Words already there stay; with none, the edge closes and says why."""
         self.deaf_until = time.monotonic() + DEAF
+        self.answering = False      # then the question waits for a key or a click
         if not self.hearing:
             return
         self.hush()
@@ -378,6 +419,7 @@ class App(QObject):
         self.sheet.take_keys(True)
 
     def summon(self) -> None:
+        self.quiet_answer()
         if self.ink.open:
             if not self.hearing:
                 return self.dismiss()
@@ -422,6 +464,7 @@ class App(QObject):
 
     def submit(self) -> None:
         ink = self.ink
+        self.spoken = self.hearing
         self.hush()
         ink.hear(ink.text, minds.NAMES)
         words = ink.text.strip()
@@ -483,6 +526,7 @@ class App(QObject):
 
     def answer(self, yes: bool) -> None:
         token, self.token = self.token, None
+        self.quiet_answer()
         if token is None:
             return
         self.hands.claim(False)
@@ -491,6 +535,7 @@ class App(QObject):
 
     def drop_question(self) -> None:
         """The open question goes, and with it the keys it claimed and the words that announced it."""
+        self.quiet_answer()
         if self.token is not None:
             self.token = None
             self.hands.claim(False)
@@ -656,6 +701,7 @@ class App(QObject):
         self.token, self.asked = data["token"], ink.now
         self.voice.play("ask")
         self.hands.claim(True)
+        self.listen_for_answer()
 
     def leave(self, words: str, seconds: float = 2.8, listen: bool = False) -> None:
         ink = self.ink
@@ -679,6 +725,13 @@ class App(QObject):
 
     def tick(self, dt: float) -> None:
         ink = self.ink
+        if self.answering and self.yes_at and time.monotonic() > self.yes_at:
+            self.answer(True)
+        elif self.answering and self.other_at and time.monotonic() > self.other_at:
+            self.other_at = 0.0
+            self.ear.listen()
+        elif self.answering and time.monotonic() > self.answer_until:
+            self.quiet_answer()      # nobody answered: Return, Escape and the two words stay
         if self.hearing and not ink.text and ink.now - self.opened > UNUSED:
             self.dismiss()      # nobody spoke
         held = self.state == "paused"
