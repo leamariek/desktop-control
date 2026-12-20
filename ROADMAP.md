@@ -9,7 +9,7 @@ What works, and what has to be true before the next part counts as done. No date
 | **Ink** | All forms, light and dark, at 1x and 2x. Approved pictures in `tests/design/` hold the look. At rest it used 0.1 % of one processor core on Linux |
 | **Engine** | Sees the screen, clicks, types, scrolls and drags, and waits while you use the mouse. A request is kept when you take over. Stop was measured in the middle of typing and dragging: the last input came at most 6 ms after it on Linux and 4 ms on Windows |
 | **Linux, X11** | Works with Claude, Codex and Grok. Saying a name switches, also in the middle of a task. The controls are read side by side, in less than half the earlier time in LibreOffice |
-| **Windows** | Replying to a mail in Edge took 15 seconds with Claude. Office, Outlook, Explorer, a second screen, a touchpad and windows that run as administrator are built in and not yet tried on Windows itself |
+| **Windows** | With Claude: replying to a mail in Edge took 15 seconds, renaming a file in Explorer 21, a sum in Excel with saving 9, none with a needless question. A second screen, a touchpad and windows that run as administrator are built in and not yet tried on Windows itself |
 | **Voice** | Codex turns speech into words on a ChatGPT plan. The first words came 1.5 to 3.7 seconds after speech began. A dropped line opens again by itself. Tested on Linux with synthetic speech only |
 | **Install** | One command to install and one to remove, on both. Removing is tested on Linux only |
 | **Real tasks** | Finding why a margin fell (Claude), adding a forecast to a sheet (Codex) and answering a mail (Grok), each done live on Linux. Grok's ran into a long wait at xAI in one of two tries |
@@ -19,7 +19,7 @@ What works, and what has to be true before the next part counts as done. No date
 
 | Step | Done when |
 | --- | --- |
-| 1. Windows | Office, Outlook, Explorer and a second screen are tried, and voice works with a real microphone |
+| 1. Windows | A second screen is tried, voice works day to day with a real microphone, and Codex and Grok have done the Explorer and Excel tasks too |
 | 2. Everyday use | Someone has used it for a week without being held up by it |
 | 3. All three AIs | Suite results for Claude, Codex and Grok stand here for the same version |
 | 4. Voice | The first words show within a second, and the first action starts within 1.5 seconds of the last word |
