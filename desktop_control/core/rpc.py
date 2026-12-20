@@ -297,7 +297,8 @@ class CodexBrain(RpcBrain):
 RULER = """
 The thin lines over the screenshot are a ruler only you see: red numbers are x, blue numbers are y, in
 pixels. Read every position off it, and never mention it. Do not deliberate over positions: take the nearest
-values and answer at once. You have no tools: answer in action lines only."""
+values and answer at once. Where a numbered control is what you want, always write
+click #N and no position: the number cannot miss. You have no tools: answer in action lines only."""
 
 
 def ruled(jpeg: bytes) -> bytes:

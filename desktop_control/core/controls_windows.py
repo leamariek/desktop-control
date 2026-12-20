@@ -129,8 +129,9 @@ class Reader:
             role = "password text"
         elif role == "window" and (get(MODAL) is True or get(CLASS) == "#32770"):
             role = "dialog"
-        elif role == "entry" and "multiline=true" in str(get(ARIA) or ""):
-            role = "text area"
+        elif role in ("entry", "group", "panel", "unknown") and "multiline=true" in (aria := str(get(ARIA) or "")) \
+                and "readonly=true" not in aria:
+            role = "text area"      # a page's own text box, such as the body of a mail in Gmail, comes as a group
         elif role == "document web" and (
                 get(VALUE) and not get(READ_ONLY) or get(CLASS) == "_WwG" and _editable(element)):
             role = "text area"      # an editor calls its page a document; Word's, also Outlook's, has no value
@@ -166,11 +167,28 @@ class Reader:
                 if outer and self._acts(element) and outer.name:
                     best = outer
                     break
+            if best.role in ("group", "panel", "label", "unknown") and (field := self._field_under(auto, u, request, frame, x, y, active)):
+                best = field      # a hint drawn over an empty text box, as in Gmail: the click goes into the box
             if best.name.strip().lower() in OPENERS and not self._writing(auto, u, active):
                 best = Control(0, best.role, best.name, best.box, "probe-opener")
             return best
         except Exception:
             return None
+
+    def _field_under(self, auto, u, request, frame: Frame, x: int, y: int, active) -> Control | None:
+        """The text box that holds an image point, the smallest one, or None."""
+        if not active or len(active) < 3 or not active[2]:
+            return None
+        boxes = auto.ElementFromHandle(active[2][0]).FindAllBuildCache(
+            u.TreeScope_Descendants, auto.CreateAndCondition(auto.CreatePropertyCondition(KIND, 50004),
+                                                             auto.CreatePropertyCondition(OFFSCREEN, False)), request)
+        held = []
+        for i in range(min(boxes.Length, 60)):
+            field = self._control(boxes.GetElement(i), frame, "probe-static")
+            if field and field.role in ("entry", "text area") and field.box[0] <= x < field.box[0] + field.box[2] \
+                    and field.box[1] <= y < field.box[1] + field.box[3]:
+                held.append(field)
+        return min(held, key=lambda f: f.box[2] * f.box[3]) if held else None
 
     def _writing(self, auto, u, active) -> bool:
         """Whether a window shows a message being written: a field of several lines. Unknown counts as yes.
