@@ -421,7 +421,17 @@ class App(QObject):
         self.ink.sendable = True
         self.sheet.take_keys(True)
 
-    def summon(self) -> None:
+    def request(self, words: str, who: str | None = None) -> None:
+        """A request that came through the door. It shows in the edge as if typed, so whoever sits here sees it."""
+        if self.ink.open:
+            self.dismiss()
+        self.summon(listen=False)
+        if who:
+            self.ink.use(who)
+        self.ink.set_text(words)
+        self.submit()
+
+    def summon(self, listen: bool = True) -> None:
         self.quiet_answer()
         if self.ink.open:
             if not self.hearing:
@@ -433,7 +443,7 @@ class App(QObject):
         self.ink.sendable = True
         self.engine.hold(True)
         self.engine.glance()
-        self.hearing = self.ear is not None and self.kept["listen"] and time.monotonic() >= self.deaf_until
+        self.hearing = listen and self.ear is not None and self.kept["listen"] and time.monotonic() >= self.deaf_until
         self.ink.caret_on = not self.hearing
         if self.hearing:
             self.ear.listen()
@@ -822,6 +832,9 @@ def main() -> int:
     app = App(qt, dark)
     if hasattr(system, "listen"):      # --quit closes as usual, a second start opens the edge
         app.doors = system.listen(qt.quit, lambda: app.ink.open or app.summon())
+    if app.kept.get("door") or os.environ.get("DESKTOP_CONTROL_DOOR") == "1":
+        from .door import Door
+        app.door = Door(app)      # for a program on this computer only, see door.py
     signal.signal(signal.SIGTERM, lambda *_: qt.quit())
     signal.signal(signal.SIGINT, lambda *_: qt.quit())
     print("ready", flush=True)

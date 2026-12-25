@@ -20,15 +20,16 @@ What works, and what has to be true before the next part counts as done. No date
 | Step | Done when |
 | --- | --- |
 | 1. Windows | A second screen is tried, and voice works day to day with a real microphone |
-| 2. Everyday use | Someone has used it for a week without being held up by it |
-| 3. All three AIs | Suite results for Claude, Codex and Grok stand here for the same version |
-| 4. Voice | The first words show within a second, and the first action starts within 1.5 seconds of the last word |
-| 5. Wayland | The suite passes on GNOME, and every difference to X11 is listed |
-| 6. Release | One download, one command back |
+| 2. Phone | A request sent from a phone is done on the computer, and its question before sending is answered on the phone. Today: a local door for another program on the same computer (`desktop_control/door.py`), closed by default. What carries it to a phone is not built |
+| 3. Everyday use | Someone has used it for a week without being held up by it |
+| 4. All three AIs | Suite results for Claude, Codex and Grok stand here for the same version |
+| 5. Voice | The first words show within a second, and the first action starts within 1.5 seconds of the last word |
+| 6. Wayland | The suite passes on GNOME, and every difference to X11 is listed |
+| 7. Release | One download, one command back |
 
 ## Python or Rust
 
-It stays in Python for now. Measured on one machine: the first answer of the AI takes 1.5 to 2 seconds, a screenshot 0.08 seconds. Reading the controls took 1.5 seconds on Linux, 83 % of it waiting for the other applications, and asking them side by side more than halved it. A rewrite would not shorten any of it noticeably. On Windows the system calls are reached directly from Python and are fast enough. Rust is an option for Wayland and for a single file to download. That is decided with steps 5 and 6.
+It stays in Python for now. Measured on one machine: the first answer of the AI takes 1.5 to 2 seconds, a screenshot 0.08 seconds. Reading the controls took 1.5 seconds on Linux, 83 % of it waiting for the other applications, and asking them side by side more than halved it. A rewrite would not shorten any of it noticeably. On Windows the system calls are reached directly from Python and are fast enough. Rust is an option for Wayland and for a single file to download. That is decided with steps 6 and 7.
 
 ## Earlier preview
 
